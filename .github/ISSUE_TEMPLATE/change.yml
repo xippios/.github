@@ -1,4 +1,4 @@
-# Written by coordinate from docs/style/issues.md of coordinate-core v0.7.3 (C73, C74).
+# Written by coordinate from docs/style/issues.md of coordinate-core v0.8.8 (https://github.com/xippios/coordinate-core/blob/main/docs/adr/C073-the-style-of-the-record.md, https://github.com/xippios/coordinate-core/blob/main/docs/adr/C074-issue-types.md).
 # Edit that style and adopt its release; never this file.
 name: Change
 description: "A change requested of this repository. Title: a change in the imperative: `Refuse a heading inside a section flag`."
@@ -16,7 +16,7 @@ body:
     id: why
     attributes:
       label: "Why"
-      description: "the reason, with its citations. A gap says what was seen, where, and how. One for an open package's milestone says first why the product would not ship robust without it, such as a proof it breaks. Any other takes the next patch's `--milestone`, or no milestone while that patch has no package issue (https://github.com/xippios/coordinate-core/issues/624)."
+      description: "the reason, with its citations. A gap says what was seen, where, and how, a file's line at its commit or tag (https://github.com/xippios/coordinate-core/issues/2197). One for an open package's milestone says first why the product would not ship robust without it, such as a proof it breaks. Any other takes the next patch's `--milestone`, or no milestone while that patch has no package issue (https://github.com/xippios/coordinate-core/issues/624)."
   - type: textarea
     id: proof
     attributes:
