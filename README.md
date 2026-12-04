@@ -48,10 +48,10 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   and at a camelCase hump, so a possessive, a snake_case and a camelCase name are checked by their
   parts; `--check-hidden` checks `.claude` and `.github`, which codespell skips even when named;
   `--skip .git` keeps a caller that names `.` out of the repository's objects. The caller's
-  trigger file `spelling.yml` alone decides what is checked, as a `gates.yml` or an
-  `organization.yml` does in a repository that has not taken the trigger files: codespell runs
-  from the runner's temporary directory, so no `.codespellrc`, `setup.cfg` or `pyproject.toml` of
-  the checkout is read, and uv runs with `--no-config`. `ignore-words` defaults to `cancelled`,
+  trigger file `spelling.yml` alone decides what is checked, as a `gates.yml` does in a
+  repository that has not taken the trigger files: codespell runs from the runner's temporary
+  directory, so no `.codespellrc`, `setup.cfg` or `pyproject.toml` of the checkout is read, and uv
+  runs with `--no-config`. `ignore-words` defaults to `cancelled`,
   GitHub's spelling of a run's conclusion and of `cancelled()`. A named path that does not exist
   fails the check, since codespell passes it in silence; a path is read under the caller's
   checkout, so an absolute path does not exist there. The job times out after 5 minutes. The job
