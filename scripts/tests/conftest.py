@@ -27,11 +27,13 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def waits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """The seconds the review waits before it tries a request again (.github#158), recorded in
-    place of the sleep, so no test sleeps; a test that reads them asks for this fixture."""
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The seconds the review waits before it tries a request again (.github#158), and those the
+    gate of the range waits before it asks again for a pushed commit's pull requests, a fraction
+    of a second where a test shortens them (.github#179), recorded in place of the sleep, so no
+    test run in this process sleeps; a test that reads them asks for this fixture."""
     import conventions
 
-    seen: list[int] = []
+    seen: list[float] = []
     monkeypatch.setattr(conventions, "wait", seen.append, raising=False)
     return seen

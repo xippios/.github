@@ -109,10 +109,10 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   of the description often follows a push by seconds, cancels the run before it made a model call,
   and the run that judges reads the pull request as it then stands
   (https://github.com/xippios/.github/issues/147).
-  - **The events**: the job runs on a pull request's opening, push, reopening and edit alone,
-    the event `pull_request` with the types `opened`, `synchronize`, `reopened` and `edited`,
-    and is skipped on any other event of its caller, such as a push to `main`, a dispatch or the
-    closing of a pull request. A called workflow reads its caller's event, `github.event_name`
+  - **The events**: the job `gate` runs on a pull request's opening, push, reopening and edit
+    alone, the event `pull_request` with the types `opened`, `synchronize`, `reopened` and
+    `edited`, and is skipped, and the job `conventions` with it, on any other event of its
+    caller, such as a push to `main`, a dispatch or the closing of a pull request. A called workflow reads its caller's event, `github.event_name`
     and `github.event.action`, so a caller that also runs on a push to `main` or on a dispatch
     starts no review there and its check reports as skipped, and a caller that runs on those
     four alone sees no change.
