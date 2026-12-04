@@ -465,14 +465,19 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     recorded template answers, `.copier-answers.yml` at the head of its default branch, read for
     every repository of the organization in one query of GitHub's GraphQL API with the
     workflow's token, which reads the public ones: the slug, the import path, the source's name
-    and the publisher, the first part of a nested import path. No list of names is written
-    anywhere, so a new source is held from its first render, and a read that fails or finds no
-    source fails the check. What binds is every file that git tracks at the head under the
-    paths of sdk-core's ADR-0065, decision 5: in sdk-core the package, its tests and its
-    scripts, `README.md`, `CLAUDE.md`, `docs/conventions.md`, the review checklist, the
-    definition of done and `docs/handover.md`; in sdk-template the rendered commands, the
-    scaffolds of the same paths under `template/` with the rules and the layout that
-    `CLAUDE.md.jinja` loads, and the proofs, `scripts/prove.sh`. The decision records under
+    and the publisher, the first part of a nested import path. A part of a nested import path
+    after its publisher, the short name a source goes by, counts alone where the source's name
+    vouches for it: the name writes it in capitals as a word of its own, or its letters are the
+    initials of consecutive words of the name that start with a capital, a word in lower case
+    among them passed over, so an acronym is a name and a part that is an ordinary word is none.
+    No list of names is written anywhere, so a new source is held from its first render, and a
+    read that fails or finds no source fails the check. What binds is every file that git
+    tracks at the head under the paths of `BINDS` in `scripts/names.py`, which copies sdk-core's
+    ADR-0065, decision 5: in sdk-core the package, its tests and its scripts, `README.md`,
+    `CLAUDE.md`, `docs/conventions.md`, the review checklist, the definition of done and
+    `docs/handover.md`; in sdk-template the rendered commands, the scaffolds of the same paths
+    under `template/` with the rules and the layout that `CLAUDE.md.jinja` loads, and the
+    proofs, `scripts/prove.sh`. The decision records under
     `docs/adr/` and their index, the dated reports under `docs/reports/` and the changelogs,
     `CHANGELOG.md` and `changelog/`, tell history and are left alone wherever they stand, and
     the whole URL of the organization's issue, pull request, record or report is taken out
@@ -978,4 +983,8 @@ A change here is a branch and a pull request, which `ci` checks (the checks, abo
 request that changes `conventions.py` is checked by `ci` and the dry run above; the review no
 longer runs on this repository's own pull requests (C58). The documents the review judges by
 are each repository's own, listed in its README's `## Documents` (C80), so nothing here decides
-what a repository is held to.
+what a repository is held to, but for the names (under `conventions.yml` above): `BINDS` in
+`scripts/names.py` copies what binds sdk-core from its ADR-0065, decision 5, and sets what binds
+sdk-template by the row https://github.com/xippios/.github/issues/169, and nothing keeps it in step
+with either repository. A change of what binds in sdk-core or sdk-template reaches `BINDS` by a
+row in this repository and the pull request that changes the list.

@@ -11,7 +11,8 @@ name, and passes where it finds none.
   ``.copier-answers.yml`` at the head of its default branch, read for every repository of the
   owner in one query of GitHub's GraphQL API with the workflow's token, which reads the
   owner's public repositories: the slug, the import path, the source's name and the publisher,
-  the first part of a nested import path. No list of names is written anywhere, so a new
+  the first part of a nested import path, and the short name after the publisher where the
+  source's name vouches for it (``vouched``). No list of names is written anywhere, so a new
   source is held from its first render.
 - **What binds**: the trees and the documents that ``BINDS`` names for the repository, every
   file that git tracks at the head under them. The decision records, the dated reports and the
@@ -77,7 +78,11 @@ BINDS: dict[str, tuple[str, ...]] = {
         "scripts/prove.sh",
     ),
 }
-"""What binds in each repository that the check reads: a path that ends in ``/`` is a tree."""
+"""What binds in each repository that the check reads: a path that ends in ``/`` is a tree.
+
+A copy that nothing keeps in step: a change of what binds in either repository reaches it by a
+row in this repository (README.md, "Changing this repository").
+"""
 
 HISTORY = re.compile(
     r"(?:^|/)(?:docs/adr/|docs/adr\.(?:md|json)$|docs/reports/|changelog/|CHANGELOG\.md(?:\.\w+)?$)"
@@ -300,8 +305,30 @@ def pattern_of(parts: Sequence[str], owner: str) -> re.Pattern[str]:
     return re.compile(rf"{BEFORE}{body}{AFTER}", re.IGNORECASE)
 
 
+def vouched(part: str, name: str) -> bool:
+    """Whether a source's recorded ``name`` vouches for ``part`` of its import path as a name.
+
+    The name writes the part in capitals as a word of its own, as an acronym stands, or the
+    part's letters are the initials of consecutive words of the name that start with a capital,
+    a word in lower case among them, such as ``and``, passed over. A part of one or two
+    characters is vouched for by neither, as the first trap holds it.
+    """
+    if len(part) <= SHORT:
+        return False
+    words = re.findall(r"[^\W_]+", name)
+    if any(word.isupper() and word.lower() == part for word in words):
+        return True
+    initials = "".join(word[0] for word in words if word[0].isupper()).lower()
+    return part in initials
+
+
 def names_of(sources: Iterable[Source], owner: str) -> list[Name]:
-    """The names of ``sources``, each once, with every answer that gives it."""
+    """The names of ``sources``, each once, with every answer that gives it.
+
+    A part of a nested import path after its publisher counts alone where the source's recorded
+    name vouches for it (``vouched``), so an acronym that a source goes by is a name and a part
+    that is an ordinary word is none.
+    """
     givers: dict[tuple[str, ...], list[str]] = {}
     for source in sources:
         imported = parts_of(source.import_path)
@@ -312,6 +339,9 @@ def names_of(sources: Iterable[Source], owner: str) -> list[Name]:
         ]
         if len(imported) > 1:
             named.append(("publisher", imported[:1]))
+            named += [
+                ("short name", (part,)) for part in imported[1:] if vouched(part, source.name)
+            ]
         for kind, parts in named:
             if not parts:
                 continue
