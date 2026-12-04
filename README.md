@@ -136,9 +136,12 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     fails, the job `conventions` runs and fails at its first step, naming the job `gate`, so the
     check `conventions / conventions` fails as before. A cancel of the run while the job `gate`
     is queued or runs ends that job canceled, and the job `conventions` then fails at its first
-    step too, so a canceled run never leaves the check skipped; a cancel that reaches the review
-    once it runs cancels it, and no review goes on after a cancel. A caller
-    runs on no label, so a label set after the opening counts from the next push or edit.
+    step too, so the check `conventions / conventions` fails. A cancel that falls after the job
+    `gate` passed and before GitHub queues the job `conventions` still leaves the check skipped,
+    since one condition cannot tell a job not yet queued from a running one; GitHub queues that
+    job as its need ends, so the window is that moment alone. A cancel that reaches the review
+    once it runs cancels it, and no review goes on after a cancel. A caller runs on no label, so
+    a label set after the opening counts from the next push or edit.
   - **The mode**: the caller's variable `WORKFLOW_CONVENTIONS_MODE`, read from the calling
     repository, where a repository variable overrides the organization's by GitHub's
     precedence, and read without case by the condition and the Gate alike, so `All` is `all`.
