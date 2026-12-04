@@ -218,14 +218,15 @@ def test_both_workflows_keep_the_read_token_as_an_optional_secret_of_their_call(
 def test_each_job_keeps_the_check_context_of_the_table(name: str) -> None:
     """Each job of the called workflow is a check context of its own: `conventions-range.yml`
     reports `range / gate` and `range / range` (step 3 of .github 0.5.0), and `conventions.yml`
-    `conventions / gate` and `conventions / conventions` (step 1 of .github 0.6.0)."""
+    `conventions / gate` and `conventions / conventions` (step 1 of .github 0.6.0) and
+    `conventions / names` (step 8 of .github 0.6.0)."""
     for job_id, job in trigger_file(name)["jobs"].items():
         called = USES.fullmatch(job["uses"]).group(1)
         for job_name in job_names(called):
             row = f"| `{called}` | `{job_id}` | `{job_id} / {job_name}` |"
             assert row in WIRING, row
     assert job_names("conventions-range.yml") == ["gate", "range"]
-    assert job_names("conventions.yml") == ["gate", "conventions"]
+    assert job_names("conventions.yml") == ["gate", "conventions", "names"]
     if name != "conventions.yml":
         assert list(trigger_file(name)["jobs"]) == [name.removesuffix(".yml")]
 
