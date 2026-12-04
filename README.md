@@ -102,10 +102,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   a review the timeout ends returns no verdict and writes no summary line, while its job log still
   names each try. A new push or edit
   of the pull request that the Gate lets through cancels the run that still reviews its state
-  before. Where the Gate lets a review run, the job `conventions` waits 60 seconds at its start,
-  before the head is checked out and the material prepared; a run that the Gate skips does not
-  wait, and neither does a run on a range, since no
-  edit follows the merge it judges. A push or an edit that follows within that minute, as an edit
+  before, once its own gate ended. Two events seconds apart whose gates end out of order leave
+  the older run reviewing: on one head it reads the pull request as it then stands, and on two
+  heads the newer head's check ends canceled, never passed, until its run is started again or
+  the next push comes. Where the Gate lets a review run, the job `conventions` waits 60 seconds
+  at its start, before the head is checked out and the material prepared; a run that the Gate
+  skips does not wait, and neither does a run on a range, since no edit follows the merge it
+  judges. A push or an edit that follows within that minute, as an edit
   of the description often follows a push by seconds, cancels the run before it made a model call,
   and the run that judges reads the pull request as it then stands
   (https://github.com/xippios/.github/issues/147).
@@ -129,9 +132,12 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     PR whose title ends in " release" or " Release", reports `conventions / conventions` as
     skipped too, as every other step PR does, and never as passed where no review ran
     (https://github.com/xippios/.github/issues/172); the gate's own check carries its notice.
-    Where the job `gate` ran and did not pass, as where the Gate fails, the job `conventions`
-    runs and fails at its first step, naming the job `gate`, so the check
-    `conventions / conventions` fails as before. A caller
+    Where the job `gate` ends in any other way than passed or skipped, as where the Gate
+    fails, the job `conventions` runs and fails at its first step, naming the job `gate`, so the
+    check `conventions / conventions` fails as before. A cancel of the run while the job `gate`
+    is queued or runs ends that job canceled, and the job `conventions` then fails at its first
+    step too, so a canceled run never leaves the check skipped; a cancel that reaches the review
+    once it runs cancels it, and no review goes on after a cancel. A caller
     runs on no label, so a label set after the opening counts from the next push or edit.
   - **The mode**: the caller's variable `WORKFLOW_CONVENTIONS_MODE`, read from the calling
     repository, where a repository variable overrides the organization's by GitHub's
