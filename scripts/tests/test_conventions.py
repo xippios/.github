@@ -3703,6 +3703,40 @@ def test_a_first_run_marks_its_findings_too(workspace: Path, tmp_path: Path, api
     assert [f.get("mark") for f in result["findings"]] == ["line changed", "line unchanged", None]
 
 
+def test_a_finding_that_carries_one_of_the_run_before_takes_no_mark(
+    workspace: Path, tmp_path: Path, api
+) -> None:
+    """Finding 1 of the review of #196: a carrier is no new finding. It blocks by the range that
+    the run before judged, which the lines of this run's range do not hold where it builds on
+    that run, so a mark of them would read against its verdict: it takes none, whether what it
+    carries blocked or not, and a new finding beside it takes its own."""
+    before = [
+        finding(file="src/pkg/mod.py", line=1, blocking=True, text="A stray value.", quote=RULE),
+        finding(file="src/pkg/mod.py", line=2, text="A note."),
+    ]
+    with_earlier(workspace, before)
+    with_lines(workspace, {"src/pkg/mod.py": [[2, 2]]})
+    carrier = finding(
+        file="src/pkg/mod.py", line=1, blocking=True, text="A stray value, still.", quote=RULE
+    )
+    note = finding(file="src/pkg/mod.py", line=2, text="A note, still.")
+    new = finding(file="src/pkg/mod.py", line=2, text="A new one.")
+    states = [state(1, "open", 1), state(2, "open", 2)]
+    api(message([judged("not ready", [carrier, note, new], states)]))
+    code, result = run_review(workspace, tmp_path)
+    assert code == 1
+    assert [f.get("mark") for f in result["findings"]] == [None, None, "line changed"]
+    comment = fr.verdict_comment(result, REPO, HEAD)[0]
+    assert (
+        "1. **sdk-core: docs/conventions.md#tests** A stray value, still. `src/pkg/mod.py:1`. "
+        "Blocks: yes.\n"
+    ) in comment
+    assert (
+        "3. **sdk-core: docs/conventions.md#tests** A new one. `src/pkg/mod.py:2`. Blocks: no. "
+        "The judged range changed its line.\n"
+    ) in comment
+
+
 def test_material_without_lines_marks_no_finding(workspace: Path, tmp_path: Path, api) -> None:
     """Where prepare wrote no lines.json, nothing tells what the range changed: no mark."""
     api(message([verdict("ready", [finding(line=1), finding(file="", line=None)])]))
@@ -3855,8 +3889,8 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
     assert out[-5:] == [
         out[-5],
         (
-            "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, "
-            "still. The judged range changed its line."
+            # It carries the finding of the run before: no mark (finding 1 of the review of #196).
+            "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, still."
         ),
         f"   > {CORE_RULE}",
         f"The run before judged {earlier} and gave 1 finding:",

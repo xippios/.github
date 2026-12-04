@@ -244,6 +244,11 @@ def test_the_readme_gives_the_mark_in_the_comments_words() -> None:
         assert f'"{words}"' in bullet, words
     assert "`.review/lines.json`" in bullet
     assert "a run reads a comment written before the mark by lines as it reads one" in bullet
+    # Finding 1 of the review of #196: a carrier is no new finding and takes no mark.
+    assert (
+        "A finding that carries, as open, one of the run before is no new finding and carries no "
+        "mark"
+    ) in bullet
     assert 'where the commit\'s tree could not be read it says "the tree of the commit"' in readme
     assert "https://github.com/xippios/.github/issues/105" in readme
 
