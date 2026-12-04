@@ -442,7 +442,10 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     checkout does not give the head's tree, a finding in a file that the range did not change
     reads "Its file was not compared: the tree of the head could not be read.", and the job
     summary names that head. A finding that names no file, or a path of neither the range nor
-    the head's tree, such as the review's own material, carries no mark. These are the lines
+    the head's tree, such as the review's own material, carries no mark. A finding that
+    carries, as open, one of the run before is no new finding and carries no mark: it blocks by
+    the range that the run before judged, which the lines of a run that builds on that run do
+    not hold, and the list of the run before names it. These are the lines
     that the rule of what the range itself breaks speaks of (above), and the script marks them
     without holding that rule. The hidden last line carries no mark, so a run reads a comment
     written before the mark by lines as it reads one written after it, and builds on it alike.

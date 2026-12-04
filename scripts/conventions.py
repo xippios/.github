@@ -2963,7 +2963,25 @@ def earlier_outcome(
     }
 
 
-def settled(finding: Mapping[str, object], material: Material, sandbox: Sandbox) -> dict:
+def carried_findings(earlier: Mapping[str, object] | None) -> frozenset[int]:
+    """The findings of this review, by their number from 1, that carry one of the run before.
+
+    Each open finding of ``earlier``, the run before as ``earlier_outcome`` gives it, names the
+    finding that carries it; ``earlier_problem`` checked that number.
+    """
+    findings = earlier.get("findings") if earlier is not None else None
+    return frozenset(
+        item["finding"]
+        for item in (findings if isinstance(findings, list) else [])
+        if isinstance(item, Mapping)
+        and item.get("state") == "open"
+        and isinstance(item.get("finding"), int)
+    )
+
+
+def settled(
+    finding: Mapping[str, object], material: Material, sandbox: Sandbox, *, carries: bool = False
+) -> dict:
     """``finding`` as the comment gives it.
 
     It names its line only where its file has that line at the head, and keeps its file
@@ -2972,7 +2990,10 @@ def settled(finding: Mapping[str, object], material: Material, sandbox: Sandbox)
     its line, or its file where it names no line; of a file the range did not change, that the
     range left it, or ``not compared`` where the head's tree could not be read (.github#106).
     Only a file the range changed or one of the head's tree is marked; a finding that names no
-    file, or a path of neither, such as the review's own material, carries no mark.
+    file, or a path of neither, such as the review's own material, carries no mark. Nor does one
+    that ``carries`` a finding of the run before, open: it is no new finding, and it blocks by
+    the range that run judged, which the lines of a run built on it do not hold (finding 1 of
+    the review of #196).
     """
     out = dict(finding)
     file = str(out.get("file") or "")
@@ -2990,7 +3011,7 @@ def settled(finding: Mapping[str, object], material: Material, sandbox: Sandbox)
     line = out.get("line")
     if not (isinstance(line, int) and lines is not None and 1 <= line <= lines):
         out["line"] = None
-    if material.lines is not None and relative is not None:
+    if material.lines is not None and relative is not None and not carries:
         path, line = Path(relative).as_posix(), out["line"]
         runs = material.lines.get(path)
         if runs is not None and isinstance(line, int):
@@ -3968,7 +3989,11 @@ def review(
     )
     if outcome.verdict is not None:
         sandbox = Sandbox(material.workspace, hidden)
-        outcome.findings = [settled(f, material, sandbox) for f in outcome.findings]
+        carried = carried_findings(outcome.earlier)
+        outcome.findings = [
+            settled(f, material, sandbox, carries=number in carried)
+            for number, f in enumerate(outcome.findings, 1)
+        ]
     # What the review built on, for the comment's line after `Judged:` (step 4).
     built = {"built": material.built, "unread": material.unread is not None}
     outcome.range = {
