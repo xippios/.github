@@ -10,7 +10,10 @@ review of the pull request alone, any other event the range alone, and `off` nei
 pass the key alone, as a repository that reads no private document takes the file, and the prose
 beside it shows the line that a workspace with private documents adds, filled from its own secret
 (step 6.2 of .github 0.5.0, .github#149). The callers of today, a root's `gates.yml` and a
-source's `organization.yml`, call as before."""
+source's `organization.yml`, call as before. The entries of `spelling.yml` and `adr-index.yml`
+name the trigger file of the check's own name as their caller, and a `gates.yml` only for a
+repository that has not taken the trigger files (.github#141), the entry of `adr-index.yml` with
+an `organization.yml` beside it, since no `organization.yml` called `spelling.yml`."""
 
 import re
 from pathlib import Path
@@ -55,6 +58,12 @@ def job_names(name: str) -> list[str]:
     """The names of the jobs of the workflow `name`, the second half of their check contexts."""
     jobs = (WORKFLOWS / name).read_text().split("\njobs:\n", 1)[1]
     return re.findall(r"^  [a-z-]+:\n    name: ([a-z-]+)$", jobs, re.M)
+
+
+def entry(name: str) -> str:
+    """The README's entry of the workflow `name`, as one line."""
+    section = README.split(f"\n- **`.github/workflows/{name}`**", 1)[1]
+    return " ".join(section.split("\n- **`.github/workflows/", 1)[0].split())
 
 
 # --- the reader --------------------------------------------------------------------------
@@ -285,6 +294,40 @@ def test_the_readme_says_that_a_trigger_file_fills_the_read_token_from_its_own_s
     assert "most repositories" not in " ".join(README.split())
     assert "`DOCUMENTS_READ_TOKEN: ${{ secrets.WEB_READ_TOKEN }}`" in sample
     assert "secrets.DOCUMENTS_READ_TOKEN" not in README
+
+
+@pytest.mark.parametrize(
+    ("name", "before"),
+    [
+        # No `organization.yml` called `spelling.yml`: sdk-template's called the review and
+        # `adr-index.yml` alone (finding 1 of the review of .github#193).
+        ("spelling.yml", "a `gates.yml` does"),
+        ("adr-index.yml", "a `gates.yml` or an `organization.yml` does"),
+    ],
+)
+def test_the_entry_names_the_trigger_file_as_the_caller(name: str, before: str) -> None:
+    """Each sentence of the entry that names a `gates.yml` or an `organization.yml` names the
+    trigger file of the check's own name before them, and them as what calls in a repository that
+    has not taken the trigger files; the old sentences are gone (.github#141). An entry names
+    only a file that called its workflow."""
+    text = entry(name)
+    caller = f"trigger file `{name}`"
+    assert caller in text
+    named = [
+        sentence
+        for sentence in re.split(r"(?<=[.:])\s+", text)
+        if "`gates.yml`" in sentence or "`organization.yml`" in sentence
+    ]
+    assert named
+    for sentence in named:
+        assert caller in sentence, sentence
+        assert f"as {before} in a repository" in sentence, sentence
+        assert sentence.index(caller) < sentence.index("`gates.yml`"), sentence
+        assert "in a repository that has not taken the trigger files" in sentence, sentence
+    if "organization.yml" not in before:
+        assert "organization.yml" not in text
+    assert "The caller's `gates.yml` alone decides" not in text
+    assert "A `gates.yml` calls it as a job" not in text
 
 
 def test_the_readme_keeps_the_callers_of_today() -> None:

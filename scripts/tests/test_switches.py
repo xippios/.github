@@ -1,14 +1,20 @@
-"""Each workflow gets its switch (step 1.1 of .github 0.5.0, .github#111): a variable
-`WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow whose file exists. GitHub reads
-the calling repository's variable over the organization's, a called workflow reads its caller's,
-and the workflow is on where neither sets one. `spelling.yml` and `adr-index.yml` skip their one
-job on `off`, their condition written as the trigger file `conventions.yml` writes its switch, so
-only `off`, in any case, switches a workflow off, and their checks report as skipped and passing.
-The review carries its switch `WORKFLOW_CONVENTIONS` in the trigger file alone, so
-`conventions.yml` and `conventions-range.yml` read no switch of their own, and `site-tests.yml` and
-`ci.yml` get none in this step. The README says which variable switches each of the three entries,
-in one sentence of one form, and that this repository's own `ci` counts a `spelling` job that did
-not run as not passed."""
+"""A workflow that carries a switch gets it (step 1.1 of .github 0.5.0, .github#111): a variable
+`WORKFLOW_<NAME>` with the values `on` and `off` switches it. GitHub reads the calling repository's
+variable over the organization's, a called workflow reads its caller's, and the workflow is on
+where neither sets one. `spelling.yml` and `adr-index.yml` skip their one job on `off`, their
+condition written as the trigger file `conventions.yml` writes its switch, so only `off`, in any
+case, switches a workflow off, and their checks report as skipped and passing. The review carries
+its switch `WORKFLOW_CONVENTIONS` in the trigger file alone, so `conventions.yml` and
+`conventions-range.yml` read no switch of their own. The README says which variable switches each
+of the three entries, in one sentence of one form, and that this repository's own `ci` counts a
+`spelling` job that did not run as not passed.
+
+A workflow that proves a change before it merges carries no switch and gets none, by the decision
+of .github#111 as the human amended it on 2026-11-22 (.github#134): `site-tests.yml` and `ci.yml`
+name no variable `WORKFLOW_<NAME>` and read no variable at all, and such a workflow goes by a pull
+request that removes its file. The README's section on the switch names the workflows of this
+repository that carry a switch and those that never do, and its first sentence no longer says that
+the variable switches every workflow whose file exists."""
 
 import re
 from pathlib import Path
@@ -22,6 +28,10 @@ README = (ROOT / "README.md").read_text()
 WIRING = README.split("\n## Wiring and check contexts\n", 1)[1].split("\n## ", 1)[0]
 # The workflows that carry their switch in their job's condition, each with its variable.
 SWITCHED = {"spelling.yml": "WORKFLOW_SPELLING", "adr-index.yml": "WORKFLOW_ADR_INDEX"}
+# The workflows of the review, whose switch the trigger file `conventions.yml` carries.
+REVIEW = ["conventions.yml", "conventions-range.yml"]
+# The workflows that prove a change before it merges: they carry no switch and get none.
+UNSWITCHED = ["ci.yml", "site-tests.yml"]
 # The variables of the caller that each workflow reads.
 READ = {
     "adr-index.yml": {"WORKFLOW_ADR_INDEX"},
@@ -107,6 +117,25 @@ def test_each_workflow_reads_only_its_own_variables() -> None:
         assert read == variables, name
 
 
+def test_each_workflow_either_carries_a_switch_or_never_does() -> None:
+    """A new workflow file fails here until it is placed: with its switch in its job, with the
+    review's in the trigger file, or among those that prove a change and carry none."""
+    placed = [*SWITCHED, *REVIEW, *UNSWITCHED]
+    assert sorted(placed) == sorted(path.name for path in WORKFLOWS.glob("*.yml"))
+
+
+@pytest.mark.parametrize("name", UNSWITCHED)
+def test_a_workflow_that_proves_a_change_reads_no_switch(name: str) -> None:
+    """Neither `site-tests.yml` nor `ci.yml` names a variable `WORKFLOW_<NAME>` or holds the word
+    `vars` at all, in any case, since the runner reads a context's name without case, so no
+    reference to the context, dotted, indexed or whole as in `toJSON(vars)`, lets a value of the
+    repository or of the organization skip it (.github#134, finding 2 of the first review of
+    .github#193 and finding 1 of its second)."""
+    text = (WORKFLOWS / name).read_text()
+    assert "WORKFLOW_" not in text
+    assert re.search(r"\bvars\b", text, re.IGNORECASE) is None
+
+
 # --- the README --------------------------------------------------------------------------
 
 
@@ -120,8 +149,9 @@ def test_each_entry_names_its_switch_in_one_sentence_of_one_form(name: str, vari
 def test_the_readme_lays_out_the_switch_under_the_wiring() -> None:
     text = switch_section()
     assert (
-        "A variable `WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow whose "
-        "file exists" in text
+        "A variable `WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow that "
+        "carries a switch (https://github.com/xippios/.github/issues/111, as the human amended "
+        "it on 2026-11-22)" in text
     )
     assert "GitHub reads the calling repository's variable over the organization's" in text
     assert "a called workflow reads its caller's" in text
@@ -134,6 +164,29 @@ def test_the_readme_lays_out_the_switch_under_the_wiring() -> None:
     assert "no runner starts and the check reports as skipped and passing" in text
     assert "`WORKFLOW_CONVENTIONS` in the trigger file `conventions.yml`" in text
     assert "`conventions / conventions` reports nothing" in text
+
+
+def test_the_switch_names_the_workflows_that_carry_one_and_those_that_never_do() -> None:
+    """The section's first sentence speaks of a workflow that carries a switch, not of every
+    workflow whose file exists, and the section places each workflow of this repository on one
+    side by its name (.github#134)."""
+    text = switch_section()
+    assert "whose file exists" not in text
+    assert "every workflow" not in text
+    assert "Of the workflows of this repository, four carry a switch and two never do." in text
+    carry = text.split("- **A switch**: ", 1)[1].split("- **No switch**: ", 1)[0]
+    never = text.split("- **No switch**: ", 1)[1]
+    for name in [*SWITCHED, *REVIEW]:
+        assert f"`{name}`" in carry, name
+        assert f"`{name}` carr" not in never, name
+    for name in UNSWITCHED:
+        assert f"`{name}`" not in carry, name
+    assert (
+        "`site-tests.yml` and `ci.yml` carry no switch and get none, since they prove a change "
+        "before it merges." in never
+    )
+    assert "Such a workflow goes by a pull request that removes its file." in never
+    assert "The review's two, `conventions.yml` and `conventions-range.yml`" in carry
 
 
 def test_the_trigger_files_say_where_the_switch_of_the_other_two_is() -> None:
