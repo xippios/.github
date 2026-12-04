@@ -46,7 +46,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   head, its findings and the opener's decisions, and ``changed.json``, the files whose text
   differs between that head and this one by their two trees, not by ancestry, or that the
   head judged before could not be read; without such a comment, the review judges as a first
-  run. Before the range is written, the run looks for the judged commit it builds on
+  run. Beside ``diff.patch`` it writes ``lines.json``, the lines of the head that the judged
+  range changed, read from ``diff.patch``, and the head's files (``write_lines``, step 2 of
+  .github 0.6.0). Before the range is written, the run looks for the judged commit it builds on
   (``find_built``, step 4 of .github 0.5.0): the newest commit on the first-parent line of the
   head, after where its range starts and the head left out, that a run judged, a commit whose
   check ``range / range`` passed or failed and whose run's comment names it on the pull request
@@ -74,10 +76,11 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   summary line names the key the review ended on by its position, ``key=2/3``, and counts the
   tokens of every attempt. After a run before, the
   review gives each of its findings one state, ``fixed``, ``decided`` or ``open``, and the
-  script refuses another (``earlier_problem``); each new finding then says whether its file
-  changed since the head judged before. A finding names a line only where its file has that
-  line at the head (``settled``, .github#85). A finding blocks only where its ``quote`` is a
-  sentence that the document it names holds, every run of white space as one space
+  script refuses another (``earlier_problem``). A finding names a line only where its file
+  has that line at the head (``settled``, .github#85), and is marked by what the judged range
+  changed of its file and its line, by ``lines.json`` (``marked``, step 2 of .github 0.6.0).
+  A finding blocks only where its ``quote`` is a sentence that the document it names holds,
+  every run of white space as one space
   (``unquoted_findings``, .github#116): the script answers a verdict with a blocking finding
   without one once, as an invalid verdict, and keeps such a finding of the verdict after it
   as one that does not block, but one that carries a finding of the run before that blocked
@@ -324,13 +327,47 @@ RUN_LINE = re.compile(r"^<!-- conventions-run: (.*) -->$", re.M)
 DECISIONS_MARKER = re.compile(r"<!-- style: comments/decisions(?: [^>]*)?-->")
 EARLIER_FILE = "earlier.json"
 CHANGED_FILE = "changed.json"
-# Whether a new finding's file changed since the head the run before judged, in the comment's
-# words, which the Verdict step writes alike.
+# The lines of the head that the judged range changed, file by file as `diff.patch` holds them,
+# and the files of the head's tree (step 2 of .github 0.6.0).
+LINES_FILE = "lines.json"
+# The mark of a finding: what the judged range changed of its file and its line, in the comment's
+# words, which the Verdict step writes alike. A range names the commit it judged where a pull
+# request names its head, the tree that could not be read (.github#106).
 MARKS = {
-    "unchanged": "Its file is unchanged since the head judged before.",
-    "changed": "Its file changed since the head judged before.",
-    "not compared": "Its file was not compared: the head judged before could not be read.",
+    "line changed": "The judged range changed its line.",
+    "line unchanged": "The judged range changed its file but not its line.",
+    "file changed": "The judged range changed its file.",
+    "file unchanged": "The judged range left its file as it was.",
+    "not compared": "Its file was not compared: the tree of the head could not be read.",
 }
+RANGE_MARKS = {
+    **MARKS,
+    "not compared": "Its file was not compared: the tree of the commit could not be read.",
+}
+# A hunk's header in `diff.patch`: where its lines start on either side, and how many there are.
+HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# What git writes after a backslash in a path it quotes, besides three octal digits.
+PATH_ESCAPES = {
+    ord("a"): 7,
+    ord("b"): 8,
+    ord("t"): 9,
+    ord("n"): 10,
+    ord("v"): 11,
+    ord("f"): 12,
+    ord("r"): 13,
+    ord('"'): 34,
+    ord("\\"): 92,
+}
+# How prepare writes `diff.patch`: a/ and b/ before the paths and no color, whatever the
+# checkout's configuration, so the lines are read from it as the judge reads them.
+DIFF_ARGS = (
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
 # What a run builds on (step 4 of .github 0.5.0): the check of a run on a range, and who judged
 # the commit, a run on a range or the pull request's own run before.
 RANGE_CHECK = "range / range"
@@ -453,7 +490,11 @@ at most {max_turns} turns, one turn being one response of yours.
    in one sentence in `reason`; where the rule is still broken it is `open`, and `reason`
    says in one sentence why the rule stands against the decision. `reason` is empty where no
    decision of the opener concerns the finding, but where a finding that blocked is carried by
-   one that does not block: `reason` then says in one sentence why it no longer blocks.
+   one that does not block: `reason` then says in one sentence why it no longer blocks. A
+   finding of the run before that blocked stops blocking only as `fixed`, or with that one
+   sentence in `reason`: `decided`, or `open` and carried by a finding that does not block, of
+   which the comment says that it blocked before and no longer blocks, and why. An answer that
+   lets it stop blocking without that sentence is refused.
 6. When you are done, call `submit_verdict` once with the verdict, `ready` or `not ready`
    (any blocking finding makes it `not ready`), every finding: the document and the
    section it goes against (empty when none), its file (empty when it concerns the pull
@@ -646,8 +687,11 @@ of them one state in `earlier`: `fixed` where the commit no longer holds what it
 where it still stands; no finding is `decided`, since a range has no pull request and no opener.
 An open one is judged again: it is also a finding of this review, and `finding` names that
 finding's number, counted from 1. `reason` is empty, but where a finding that blocked is carried
-by one that does not block: `reason` then says in one sentence why it no longer blocks. Call
-`submit_verdict` with `earlier` then.
+by one that does not block: `reason` then says in one sentence why it no longer blocks. A
+finding of that run that blocked stops blocking only as `fixed`, or `open` and carried by a
+finding that does not block with that one sentence in `reason`, of which the comment says that
+it blocked before and no longer blocks, and why. An answer that lets it stop blocking without
+that sentence is refused. Call `submit_verdict` with `earlier` then.
 """
 
 RANGE_BUILT_MESSAGE = """\
@@ -1811,6 +1855,136 @@ def compare_trees(
     return changed, sorted(now)
 
 
+def _unquoted(field: bytes) -> bytes:
+    """A path of ``diff.patch`` as git wrote it: bare, or quoted with C's escapes."""
+    if not field.startswith(b'"'):
+        return field
+    out, index = bytearray(), 1
+    while index < len(field) and field[index] != ord('"'):
+        byte = field[index]
+        if byte == ord("\\") and index + 1 < len(field):
+            digits = field[index + 1 : index + 4]
+            if len(digits) == 3 and all(48 <= digit <= 55 for digit in digits):
+                out.append(int(digits, 8) & 0xFF)
+                index += 4
+                continue
+            out.append(PATH_ESCAPES.get(field[index + 1], field[index + 1]))
+            index += 2
+            continue
+        out.append(byte)
+        index += 1
+    return bytes(out)
+
+
+def _diff_path(field: bytes, prefix: bytes) -> str | None:
+    """The path that ``field`` of a ``---``, ``+++`` or ``diff --git`` line names; None for none.
+
+    A bare path that holds a space ends in a tab, which git adds; ``/dev/null`` is no file.
+    """
+    if not field.startswith(b'"'):
+        field = field.removesuffix(b"\t")
+    path = _unquoted(field)
+    if path == b"/dev/null" or not path.startswith(prefix):
+        return None
+    return path[len(prefix) :].decode("utf-8", errors="replace")
+
+
+def _header_paths(rest: bytes) -> list[str]:
+    """The paths of a ``diff --git`` line, after its words: both where it names them apart.
+
+    A bare path may hold a space, so two bare paths are read where they are the same, as for a
+    binary file or a mode changed; a renamed file names its paths on lines of their own.
+    """
+    if rest.startswith(b'"'):
+        end = 1
+        while end < len(rest) and rest[end] != ord('"'):
+            end += 2 if rest[end] == ord("\\") else 1
+        first, second = rest[: end + 1], rest[end + 2 :]
+    else:
+        half = (len(rest) - 1) // 2
+        first, second = rest[:half], rest[half + 1 :]
+        if rest[half : half + 1] != b" " or first[2:] != second[2:]:
+            return []
+    paths = [_diff_path(first, b"a/"), _diff_path(second, b"b/")]
+    return [path for path in paths if path is not None]
+
+
+def range_lines(patch: bytes) -> dict[str, list[list[int]]]:
+    """The lines of the head that ``patch``, the judged range's ``diff.patch``, adds or changes.
+
+    File by file, as runs ``[first, last]`` counted from 1 as ``read_file`` counts them; a file
+    the range removed, renamed from, or changed without a line of text, as a binary file or a
+    mode, has none. A hunk's lines are told by its header's counts, so a removed line that reads
+    ``--- …`` or an added one that reads ``+++ …`` is no file's header.
+    """
+    files: dict[str, list[int]] = {}
+    current: str | None = None
+    old = new = line = 0
+    for text in patch.split(b"\n"):
+        if old > 0 or new > 0:
+            if text.startswith(b"+"):
+                files.setdefault(current or "", []).append(line)
+                line, new = line + 1, new - 1
+            elif text.startswith(b"-"):
+                old -= 1
+            elif not text.startswith(b"\\"):
+                # A context line, or an empty one where git suppresses the blank's space.
+                line, old, new = line + 1, old - 1, new - 1
+            continue
+        if text.startswith(b"diff --git "):
+            current = None
+            for path in _header_paths(text[len(b"diff --git ") :]):
+                files.setdefault(path, [])
+                current = path
+        elif text.startswith((b"--- ", b"+++ ")):
+            path = _diff_path(text[4:], b"a/" if text.startswith(b"-") else b"b/")
+            if path is not None:
+                files.setdefault(path, [])
+                if text.startswith(b"+"):
+                    current = path
+        elif text.startswith((b"rename from ", b"rename to ", b"copy from ", b"copy to ")):
+            path = _unquoted(text.split(b" ", 2)[2]).decode("utf-8", errors="replace")
+            files.setdefault(path, [])
+            if text.startswith((b"rename to ", b"copy to ")):
+                current = path
+        elif (match := HUNK.match(text)) is not None and current is not None:
+            old = 1 if match[2] is None else int(match[2])
+            new = 1 if match[4] is None else int(match[4])
+            line = int(match[3])
+    files.pop("", None)
+    runs: dict[str, list[list[int]]] = {}
+    for path, numbers in sorted(files.items()):
+        runs[path] = []
+        for number in sorted(set(numbers)):
+            if runs[path] and runs[path][-1][1] == number - 1:
+                runs[path][-1][1] = number
+            else:
+                runs[path].append([number, number])
+    return runs
+
+
+def write_lines(workspace: Path, review: Path, head: str, summary: str | None) -> None:
+    """``lines.json``: the lines of ``head`` that the judged range changed, and its files.
+
+    The lines come from ``diff.patch``, as the judge reads it (``range_lines``), and the files
+    from the checkout's tree of ``head``, the judged commit: None where it does not give that
+    tree, and the job summary names that commit (.github#106).
+    """
+    tree = _local_tree(workspace, head)
+    if tree is None:
+        _notice(
+            f"conventions: the tree of the judged commit {head} could not be read; a finding on "
+            "a file that the judged range did not change is not compared",
+            summary,
+        )
+    data = {
+        "head": head,
+        "files": range_lines((review / "diff.patch").read_bytes()),
+        "tree": None if tree is None else sorted(tree),
+    }
+    (review / LINES_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def run_from_verdict(path: Path, repo: str, pr: int) -> EarlierRun:
     """The run that the verdict file of an earlier dry run carries (``dry-run --earlier``).
 
@@ -1987,14 +2161,7 @@ def prepare(
             "to the head",
             summary,
         )
-    _git_to_file(
-        workspace,
-        review / "diff.patch",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        f"{since}...{head}",
-    )
+    _git_to_file(workspace, review / "diff.patch", *DIFF_ARGS, f"{since}...{head}")
     _git_to_file(
         workspace,
         review / "log.txt",
@@ -2003,6 +2170,7 @@ def prepare(
         f"--format={LOG_FORMAT}",
         f"{since}..{head}",
     )
+    write_lines(workspace, review, head, summary)
     (review / "pr.json").write_bytes(pr_json)
     version = None
     if release:
@@ -2197,10 +2365,11 @@ def prepare_range(
             line = f"conventions: the review judges the range from {printable(tag)} to the commit"
             line += f" {commit}"
         _notice(line, summary)
-    _git_to_file(workspace, review / "diff.patch", "diff", "--no-ext-diff", "--no-textconv", *diff)
+    _git_to_file(workspace, review / "diff.patch", *DIFF_ARGS, *diff)
     _git_to_file(
         workspace, review / "log.txt", "log", "--no-decorate", f"--format={LOG_FORMAT}", *log
     )
+    write_lines(workspace, review, commit, summary)
     meta = {
         "kind": RANGE_KIND,
         "repo": repo,
@@ -2798,11 +2967,12 @@ def settled(finding: Mapping[str, object], material: Material, sandbox: Sandbox)
     """``finding`` as the comment gives it.
 
     It names its line only where its file has that line at the head, and keeps its file
-    without one where it has not (.github#85). After a run before, ``since`` says whether its
-    file changed since the head that run judged: by the two trees, or ``not compared`` where
-    that head could not be read (.github#95). Only a file the comparison covers is marked: a
-    changed one, or one of the head's tree; a finding that names no file, or one of neither
-    tree, such as the review's own material, carries no mark.
+    without one where it has not (.github#85). ``mark`` says what the judged range changed of
+    it, by the lines of ``lines.json`` (step 2 of .github 0.6.0): its line, or its file but not
+    its line, or its file where it names no line; of a file the range did not change, that the
+    range left it, or ``not compared`` where the head's tree could not be read (.github#106).
+    Only a file the range changed or one of the head's tree is marked; a finding that names no
+    file, or a path of neither, such as the review's own material, carries no mark.
     """
     out = dict(finding)
     file = str(out.get("file") or "")
@@ -2820,14 +2990,18 @@ def settled(finding: Mapping[str, object], material: Material, sandbox: Sandbox)
     line = out.get("line")
     if not (isinstance(line, int) and lines is not None and 1 <= line <= lines):
         out["line"] = None
-    if material.earlier is not None and relative is not None:
-        path = Path(relative).as_posix()
-        if material.changed is not None and path in material.changed:
-            out["since"] = "changed"
+    if material.lines is not None and relative is not None:
+        path, line = Path(relative).as_posix(), out["line"]
+        runs = material.lines.get(path)
+        if runs is not None and isinstance(line, int):
+            inside = any(first <= line <= last for first, last in runs)
+            out["mark"] = "line changed" if inside else "line unchanged"
+        elif runs is not None:
+            out["mark"] = "file changed"
         elif material.head_files is None:
-            out["since"] = "not compared"
+            out["mark"] = "not compared"
         elif path in material.head_files:
-            out["since"] = "not compared" if material.changed is None else "unchanged"
+            out["mark"] = "file unchanged"
     return out
 
 
@@ -3034,12 +3208,13 @@ class Material:
     tag: str | None = None
     main: str = "main"
     version: str | None = None
-    # The run before (.github#95), and the files changed since its head: None where that head
-    # could not be read.
+    # The run before (.github#95).
     earlier: EarlierRun | None = None
-    changed: frozenset[str] | None = None
-    # The files of the head's tree: only one of them is marked unchanged or not compared.
-    # None where the checkout did not give that tree: every file named is then not compared.
+    # The lines of the head that the judged range changed, file by file as runs of `lines.json`
+    # (step 2 of .github 0.6.0); None where prepare wrote none, and no finding is marked then.
+    lines: dict[str, tuple[tuple[int, int], ...]] | None = None
+    # The files of the head's tree: of a file the range did not change, only one of them is
+    # marked. None where the checkout did not give that tree: such a file is then not compared.
     head_files: frozenset[str] | None = frozenset()
     # A range of commits, no pull request (step 3.1 of .github 0.5.0): ``head`` is its commit,
     # ``pr`` 0 and ``base`` empty, ``since`` the release tag's commit, or where no release tag is
@@ -3088,7 +3263,8 @@ def load_material(workspace: Path, review: Path) -> Material:
     if version is not None and not (isinstance(version, str) and VERSION.fullmatch(version)):
         raise PrepareError(f"{review_label}/meta.json names no release version")
     documents = _documents(review, review_label)
-    earlier, changed, head_files = _load_earlier(review, review_label)
+    earlier = _load_earlier(review, review_label)
+    lines, head_files = _load_lines(review, review_label, head)
     built, unread = _built_meta(meta, review_label)
     return Material(
         workspace,
@@ -3104,7 +3280,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         main=main,
         version=version,
         earlier=earlier,
-        changed=changed,
+        lines=lines,
         head_files=head_files,
         built=built,
         unread=unread,
@@ -3190,7 +3366,8 @@ def load_range_material(workspace: Path, review: Path) -> Material:
     if not (starts and (tag is None or (isinstance(tag, str) and since is not None))):
         raise PrepareError(f"{label}/meta.json names no range")
     documents = _documents(review, label)
-    earlier, changed, head_files = _load_earlier(review, label)
+    earlier = _load_earlier(review, label)
+    lines, head_files = _load_lines(review, label, commit)
     built, unread = _built_meta(meta, label)
     return Material(
         workspace,
@@ -3204,7 +3381,7 @@ def load_range_material(workspace: Path, review: Path) -> Material:
         tag=tag,
         main=main,
         earlier=earlier,
-        changed=changed,
+        lines=lines,
         head_files=head_files,
         is_range=True,
         built=built,
@@ -3212,15 +3389,14 @@ def load_range_material(workspace: Path, review: Path) -> Material:
     )
 
 
-def _load_earlier(
-    review: Path, label: str
-) -> tuple[EarlierRun | None, frozenset[str] | None, frozenset[str] | None]:
-    """The run before, the files changed since and the head's files.
+def _load_earlier(review: Path, label: str) -> EarlierRun | None:
+    """The run before, from ``earlier.json`` beside ``changed.json``; none where prepare wrote none.
 
-    From ``earlier.json`` and ``changed.json``; none where prepare wrote none.
+    The mark of a finding no longer reads the files changed since its head (step 2 of .github
+    0.6.0), but the two files are still read together, the judge's material on that run.
     """
     if not (review / EARLIER_FILE).exists():
-        return None, None, frozenset()
+        return None
     try:
         data = json.loads((review / EARLIER_FILE).read_text(encoding="utf-8"))
         compared = json.loads((review / CHANGED_FILE).read_text(encoding="utf-8"))
@@ -3249,11 +3425,42 @@ def _load_earlier(
         raise PrepareError(f"{label}/{EARLIER_FILE} is unreadable") from exc
     if not readable:
         raise PrepareError(f"{label}/{EARLIER_FILE} is unreadable")
-    return (
-        EarlierRun(head, findings, len(decisions), heads=heads if set(heads) != {head} else None),
-        frozenset(files) if compared["compared"] else None,
-        None if head_files is None else frozenset(head_files),
-    )
+    return EarlierRun(head, findings, len(decisions), heads=heads if set(heads) != {head} else None)
+
+
+def _load_lines(
+    review: Path, label: str, head: str
+) -> tuple[dict[str, tuple[tuple[int, int], ...]] | None, frozenset[str] | None]:
+    """The lines that the judged range changed, and the head's files, from ``lines.json``.
+
+    None and no files where prepare wrote no ``lines.json``; PrepareError where it names another
+    head or does not read as runs of lines and paths.
+    """
+    if not (review / LINES_FILE).exists():
+        return None, frozenset()
+    problem = PrepareError(f"{label}/{LINES_FILE} is unreadable")
+    try:
+        data = json.loads((review / LINES_FILE).read_text(encoding="utf-8"))
+        files, tree = data["files"], data["tree"]
+        lines = {
+            str(path): tuple((int(first), int(last)) for first, last in runs)
+            for path, runs in files.items()
+        }
+        readable = (
+            data["head"] == head
+            and all(
+                isinstance(value, int) and not isinstance(value, bool)
+                for runs in files.values()
+                for run in runs
+                for value in run
+            )
+            and (tree is None or (isinstance(tree, list) and all(isinstance(p, str) for p in tree)))
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise problem from exc
+    if not readable:
+        raise problem
+    return lines, None if tree is None else frozenset(tree)
 
 
 def system_prompt(material: Material, max_turns: int) -> list[dict[str, object]]:
@@ -4470,6 +4677,15 @@ def _described(finding: Mapping[str, object], whole: str = "the pull request") -
     return f"**{whole}** {text}"
 
 
+def marked(finding: Mapping[str, object], whole: str = "the pull request") -> str:
+    """The words of ``finding``'s mark, with a space before them; empty where it has none.
+
+    A range's names the commit it judged where a pull request's names its head (.github#106).
+    """
+    words = (RANGE_MARKS if whole == "the range" else MARKS).get(str(finding.get("mark")))
+    return f" {words}" if words else ""
+
+
 def run_line(head: str, findings: Sequence[Mapping[str, object]]) -> str:
     """The comment's hidden last line: this run's head and findings, which ``run_state`` reads.
 
@@ -4500,7 +4716,7 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
 
     It follows docs/style/reviews.md#conventions-check: the lead with the count and the head's
     commit, what was judged, then the findings, each with the document and section it goes
-    against and, after a run before, whether its file changed since the head judged before;
+    against and its mark, what the judged range changed of its file and its line (``marked``);
     then the findings of the run before, each with what became of it (``became``), and the
     hidden last line (``run_line``). Under a finding stands the sentence it quotes (step 6 of
     .github 0.5.0), or, where its quote does not stand, one line that says so and whether it
@@ -4567,8 +4783,7 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
         lines.append("")
     for number, finding in enumerate(findings, 1):
         blocks = "yes" if finding.get("blocking") else "no"
-        mark = MARKS.get(finding.get("since"))
-        mark = f" {mark}" if mark else ""
+        mark = marked(finding, whole)
         lines.append(f"{number}. {_described(finding, whole)} Blocks: {blocks}.{mark}")
         # Under it, within its item: the sentence it quotes, so a reader sees the rule that
         # blocks (step 6 of .github 0.5.0), or, where its quote does not stand, one line that says
@@ -4917,8 +5132,7 @@ def _report(
         return
     # A dry run prints the marks and the states as the comment shows them (.github#95).
     for finding in outcome.redacted_findings():
-        mark = MARKS.get(str(finding.get("since")))
-        print(_listed(finding, whole) + (f" {mark}" if mark else ""))
+        print(_listed(finding, whole) + marked(finding, whole))
         note = unquoted_line(finding)
         quote = one_line(shown_quote(finding), 2000)
         if note:
