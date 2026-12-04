@@ -14,8 +14,8 @@ permissions:
   checks: read
 
 jobs:
-  conventions:
-    name: conventions
+  gate:
+    name: gate
     if: >-
       github.event_name == 'pull_request'
       && contains(fromJSON('["opened", "synchronize", "reopened", "edited"]'), github.event.action)
@@ -24,10 +24,12 @@ jobs:
       || (vars.WORKFLOW_CONVENTIONS_MODE != ''
       && vars.WORKFLOW_CONVENTIONS_MODE != 'release'))
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    concurrency:
-      group: conventions-${{ github.repository }}-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      release: ${{ steps.gate.outputs.release }}
     steps:
       - name: Check out the script for the gate from xippios/.github
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,12 +53,32 @@ jobs:
           READ_TOKEN_UNUSED: ${{ secrets.DOCUMENTS_READ_TOKEN != '' && github.event.repository.private != true }}
         run: python3 -I "$GITHUB_WORKSPACE/.sdk-gates/scripts/conventions.py" gate
 
+  conventions:
+    name: conventions
+    needs: gate
+    if: >-
+      needs.gate.result != 'skipped'
+      && (needs.gate.result != 'success' || (!cancelled() && needs.gate.outputs.run == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: conventions-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Fail where the gate failed
+        if: always() && needs.gate.result != 'success'
+        env:
+          RESULT: ${{ needs.gate.result }}
+        run: |
+          echo "conventions: the job gate ended $RESULT, so the review cannot run; the gate's log says why" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
       - name: Wait 60 seconds before reading the pull request
-        if: steps.gate.outputs.run == 'true'
+        if: needs.gate.outputs.run == 'true'
         run: sleep 60
 
       - name: Check out the pull request head with full history
-        if: steps.gate.outputs.run == 'true'
+        if: needs.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -64,7 +86,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the review script from xippios/.github
-        if: steps.gate.outputs.run == 'true'
+        if: needs.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xippios/.github
@@ -73,7 +95,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        if: steps.gate.outputs.run == 'true'
+        if: needs.gate.outputs.run == 'true'
         uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: "0.13.5"
@@ -82,7 +104,7 @@ jobs:
 
       - name: Prepare the review material
         id: prepare
-        if: steps.gate.outputs.run == 'true'
+        if: needs.gate.outputs.run == 'true'
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,7 +114,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MAIN: origin/${{ github.event.repository.default_branch }}
-          RELEASE: ${{ steps.gate.outputs.release }}
+          RELEASE: ${{ needs.gate.outputs.release }}
         run: |
           if [ -L "$GITHUB_WORKSPACE/.sdk-gates" ]; then
             echo "conventions: .sdk-gates is a link; the review cannot run" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -110,7 +132,7 @@ jobs:
 
       - name: Review
         id: review
-        if: steps.gate.outputs.run == 'true' && steps.prepare.outputs.review == 'true'
+        if: needs.gate.outputs.run == 'true' && steps.prepare.outputs.review == 'true'
         continue-on-error: true
         working-directory: ${{ runner.temp }}
         env:
@@ -123,7 +145,7 @@ jobs:
             --out "$RUNNER_TEMP/verdict.json"
 
       - name: Verdict
-        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' && steps.prepare.outputs.review == 'true' }}
+        if: ${{ !cancelled() && needs.gate.outputs.run == 'true' && steps.prepare.outputs.review == 'true' }}
         env:
           RESULT_FILE: ${{ runner.temp }}/verdict.json
           GH_TOKEN: ${{ github.token }}

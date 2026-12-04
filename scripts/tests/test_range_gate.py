@@ -7,6 +7,10 @@ the pull request closes counts as closed though the answer still shows it open. 
 open issues are read from the milestone page by page, never by a search, whose index can lag just
 after a merge; an issue without a type is a step by the step form of its title, so a package never
 looks complete because the types could not be read; and an error of a call fails closed.
+GitHub can name the pull request of a merge commit seconds after the push, so on a push whose
+answer names no merged pull request the gate asks again after each of a few waits, as long as a
+wait and a call fit in its time, before it says that no merge made the commit (step 1 of
+.github 0.6.0, .github#179); a dispatch asks once.
 
 The tests run the step's own `run:` text, as the workflow holds it, in the environment the runner
 gives a step, with a stub `gh` first on the path that answers from pages the test gives and logs
@@ -28,6 +32,8 @@ SCRIPT = ROOT / "scripts" / "conventions.py"
 WORKFLOW = (ROOT / ".github" / "workflows" / "conventions-range.yml").read_text()
 REPO = "xippios/sdk-usda-psd"
 SHA = "c" * 40
+# The variable that shortens the waits between the gate's answers on a push (.github#179).
+WAIT_LIMIT = "RANGE_GATE_WAIT_SECONDS"
 OTHER_SHA = "d" * 40
 MILESTONE = {"number": 5, "title": "sdk-usda-psd 0.5.0"}
 TITLE = "0.5.0 Step 3: The gate knows the merge that completes a package"
@@ -37,7 +43,9 @@ BASH = shutil.which("bash") or "bash"
 # from `answers.json` beside it. A GraphQL query is the milestone's issues or the pull request's
 # closing issues, its page the number of its cursor `c<n>`; a REST call is the pull requests of a
 # commit, its page the number after `page=`. A page the test gave none of fails the call, and a
-# page with `sleep` answers after that many seconds.
+# page with `sleep` answers after that many seconds. The pull requests of a commit are read again
+# where the gate asks again: each read after the first takes its pages from `later`, one list of
+# pages per read, and the last of them, or the first read's, answers every read after it.
 STUB = """\
 import json
 import sys
@@ -62,7 +70,13 @@ if args[1] == "graphql":
 else:
     kind = "pulls"
     index = int(args[1].rsplit("&page=", 1)[1]) - 1 if "&page=" in args[1] else 0
-pages = json.loads((HERE / "answers.json").read_text()).get(kind, [])
+answers = json.loads((HERE / "answers.json").read_text())
+pages = answers.get(kind, [])
+if kind == "pulls":
+    logged = [json.loads(line) for line in (HERE / "calls").read_text().splitlines()]
+    read = sum(1 for call in logged if call[1].endswith("&page=1")) - 1
+    reads = [pages, *answers.get("later", [])]
+    pages = reads[min(read, len(reads) - 1)]
 if index >= len(pages):
     sys.exit(f"stub: no page {index} of {kind}")
 page = pages[index]
@@ -212,6 +226,8 @@ def gate_env(
         "REF": ref,
         "DEFAULT_BRANCH": default,
         "GH_TOKEN": "the-workflow-token",
+        # The waits between the gate's answers, shortened so that the suite stays fast.
+        WAIT_LIMIT: "0.01",
     }
 
 
@@ -221,15 +237,18 @@ def run_gate(
     pulls: list[dict] | None = None,
     issues: list[dict] | None = None,
     closes: list[dict] | None = None,
+    later: list[list[dict]] | None = None,
     more: dict[str, str] | None = None,
     **kwargs: str,
 ) -> Gate:
     """Run the step `Gate` as the runner's default shell runs it, in the workspace; `more`
-    changes or adds to its environment."""
+    changes or adds to its environment, and `later` gives the pages of each read of the commit's
+    pull requests after the first."""
     answers = {
         "pulls": [ok([pull()])] if pulls is None else pulls,
         "issues": issue_pages([issue(12)]) if issues is None else issues,
         "closing": closing_pages([closing(12)]) if closes is None else closes,
+        "later": later or [],
     }
     env = {**gate_env(tmp_path, answers=answers, **kwargs), **(more or {})}
     done = subprocess.run(
@@ -364,13 +383,63 @@ def test_a_push_that_no_pull_requests_merge_made_is_not_judged(
     tmp_path: Path, pulls: list[dict]
 ) -> None:
     """A commit's pull requests include the open ones that hold it: only the merged one whose
-    merge commit is the pushed commit made it."""
+    merge commit is the pushed commit made it. The gate asks after each of its waits, and the
+    last answer ends it with the sentence of before (.github#179)."""
+    started = time.monotonic()
     gate = run_gate(tmp_path, pulls=[ok(pulls)])
+    assert time.monotonic() - started < 4
     not_judged(gate, pr="")
     assert one_sentence(gate) == (
         f"range gate: no run, since no pull request's merge made the commit {SHA[:7]}."
     )
-    assert gate.kinds() == ["pulls"]
+    assert gate.kinds() == ["pulls"] * (1 + len(fr.MERGE_WAITS))
+    assert all(call[1].endswith("&page=1") for call in gate.calls)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [[], [pull(merged=False)], [pull(merge_sha=OTHER_SHA)]],
+    ids=["none", "open", "another merge commit"],
+)
+def test_a_push_whose_first_answer_names_no_merge_is_decided_by_the_second(
+    tmp_path: Path, first: list[dict]
+) -> None:
+    """.github#179: seconds after a merge GitHub can still name no pull request for its commit.
+    The gate asks again and decides by the merged pull request of the second answer, its
+    milestone and its steps, as where the first answer names it."""
+    gate = run_gate(tmp_path, pulls=[ok(first)], later=[[ok([pull()])]])
+    judged(gate)
+    assert one_sentence(gate) == (
+        "range gate: the range is judged, since #7 closes the last open step #12 of the "
+        "milestone `sdk-usda-psd 0.5.0`."
+    )
+    assert gate.kinds() == ["pulls", "pulls", "issues", "closing"]
+
+
+def test_a_push_named_by_a_later_answer_keeps_every_rule_of_the_first(tmp_path: Path) -> None:
+    """The pull request that the third answer names is a release PR: not judged, as where the
+    first answer names it, and nothing of the milestone is read."""
+    later = [[ok([])], [ok([pull(title="0.7.4 Release")])]]
+    gate = run_gate(tmp_path, pulls=[ok([])], later=later)
+    not_judged(gate)
+    assert "since #7 is a release PR, which its own review judged." in gate.out
+    assert gate.kinds() == ["pulls"] * 3
+
+
+def test_a_push_named_by_a_later_answer_without_a_step_left_open_is_not_judged(
+    tmp_path: Path,
+) -> None:
+    later = [[ok([pull(9)])]]
+    issues = issue_pages([issue(12), issue(13)])
+    gate = run_gate(tmp_path, pulls=[ok([])], later=later, issues=issues)
+    not_judged(gate, pr="9")
+    assert "keeps the open step #13, which #9 does not close." in gate.out
+
+
+def test_an_answer_that_fails_after_the_first_fails_closed(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, pulls=[ok([])], later=[[HTTP_403]])
+    failed(gate, CALLS["pulls"], "HTTP 403")
+    assert gate.kinds() == ["pulls", "pulls"]
 
 
 def test_the_merged_pull_request_is_found_among_the_commits_others(tmp_path: Path) -> None:
@@ -425,12 +494,19 @@ def test_a_dispatch_always_lets_the_range_be_judged_and_names_the_pull_request(
 
 
 def test_a_dispatch_without_a_pull_request_lets_the_range_be_judged(tmp_path: Path) -> None:
-    gate = run_gate(tmp_path, event="workflow_dispatch", pulls=[ok([pull(merged=False)])])
+    """A dispatch comes long after the merge it judges, so it asks once."""
+    gate = run_gate(
+        tmp_path,
+        event="workflow_dispatch",
+        pulls=[ok([pull(merged=False)])],
+        later=[[ok([pull()])]],
+    )
     judged(gate, pr="")
     assert one_sentence(gate) == (
         "range gate: the range is judged, since a dispatch always judges it; no pull request's "
         f"merge made the commit {SHA[:7]}."
     )
+    assert gate.kinds() == ["pulls"]
 
 
 # --- the pages, the types and the closing issues -----------------------------------------
@@ -710,13 +786,123 @@ def test_the_gate_as_a_whole_cannot_outlast_its_time(tmp_path: Path) -> None:
 
 def test_the_gates_limits_stay_far_below_the_jobs_timeout() -> None:
     """The job times out after 5 minutes, its checkout included: the gate's reads end with its
-    line a minute before, and one call takes at most a part of that."""
+    line a minute before, and one call takes at most a part of that. The waits between the
+    answers on a push are a few seconds each, and with a whole call after each and the first
+    answer's they fit in the gate's time (.github#179)."""
     job = WORKFLOW.split("\n  gate:\n", 1)[1].split("\n  range:\n", 1)[0]
     assert "\n    timeout-minutes: 5\n" in job
     assert fr.GATE_SECONDS == 240
     assert fr.GATE_CALL_SECONDS == 30
     assert fr.GATE_SECONDS <= 5 * 60 - 60
     assert fr.GATE_CALL_SECONDS < fr.GATE_SECONDS
+    assert fr.MERGE_WAITS == (5, 10, 15)
+    tries = len(fr.MERGE_WAITS) + 1
+    assert sum(fr.MERGE_WAITS) + tries * fr.GATE_CALL_SECONDS < fr.GATE_SECONDS
+
+
+class Answers:
+    """The answers of `merged_pull` that a test gives, one per call, and the calls it got."""
+
+    def __init__(self, *answers: fr.MergedPull | None) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, repo: str, sha: str, budget: fr.Budget) -> fr.MergedPull | None:
+        assert (repo, sha) == (REPO, SHA)
+        self.calls += 1
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+RELEASE_PULL = fr.MergedPull(7, "0.7.4 Release", [], None)
+
+
+def decide(event: str = "push") -> tuple[bool, str, str]:
+    """The gate's decision on `event` with its own limits, `merged_pull` given by the test."""
+    budget = fr.Budget(fr.GATE_CALL_SECONDS, fr.GATE_SECONDS)
+    return fr.range_decision(event, REPO, SHA, "refs/heads/main", "main", budget)
+
+
+def test_a_push_waits_a_few_seconds_before_each_answer_after_the_first(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    answers = Answers(None)
+    monkeypatch.setattr(fr, "merged_pull", answers)
+    run, pr, line = decide()
+    assert (run, pr) == (False, "")
+    assert line == f"range gate: no run, since no pull request's merge made the commit {SHA[:7]}."
+    assert waits == [5, 10, 15]
+    assert answers.calls == 4
+
+
+def test_a_push_stops_asking_once_an_answer_names_its_merge(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    answers = Answers(None, None, RELEASE_PULL)
+    monkeypatch.setattr(fr, "merged_pull", answers)
+    assert decide()[:2] == (False, "7")
+    assert waits == [5, 10]
+    assert answers.calls == 3
+
+
+def test_a_push_whose_first_answer_names_its_merge_waits_for_nothing(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    answers = Answers(RELEASE_PULL)
+    monkeypatch.setattr(fr, "merged_pull", answers)
+    assert decide()[:2] == (False, "7")
+    assert (waits, answers.calls) == ([], 1)
+
+
+def test_a_dispatch_asks_once(monkeypatch: pytest.MonkeyPatch, waits: list[float]) -> None:
+    answers = Answers(None, RELEASE_PULL)
+    monkeypatch.setattr(fr, "merged_pull", answers)
+    assert decide("workflow_dispatch")[:2] == (True, "")
+    assert (waits, answers.calls) == ([], 1)
+
+
+@pytest.mark.parametrize(("total", "asked"), [(240.0, 4), (50.0, 3), (38.0, 2), (30.0, 1)])
+def test_a_wait_is_taken_only_where_it_and_a_whole_call_fit_in_the_gates_time(
+    monkeypatch: pytest.MonkeyPatch, total: float, asked: int
+) -> None:
+    """So the gate ends with its sentence within its bound and never fails for having waited.
+    Each wait takes its seconds of the gate's time, with calls of 30 seconds: in 50 seconds the
+    first two waits fit, in 38 the first, and in 30 none."""
+    budget = fr.Budget(30.0, total)
+    waited: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waited.append(seconds)
+        budget.deadline -= seconds
+
+    answers = Answers(None)
+    monkeypatch.setattr(fr, "wait", wait)
+    monkeypatch.setattr(fr, "merged_pull", answers)
+    run, pr, line = fr.range_decision("push", REPO, SHA, "refs/heads/main", "main", budget)
+    assert (run, pr) == (False, "")
+    assert "no pull request's merge made the commit" in line
+    assert answers.calls == asked
+    assert waited == list(fr.MERGE_WAITS[: asked - 1])
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [("0.5", [0.5, 0.5, 0.5]), ("7", [5, 7, 7]), ("60", [5, 10, 15]), ("x", [5, 10, 15])],
+)
+def test_a_wait_is_only_ever_shortened(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float], value: str, seconds: list[float]
+) -> None:
+    monkeypatch.setenv(WAIT_LIMIT, value)
+    monkeypatch.setattr(fr, "merged_pull", Answers(None))
+    decide()
+    assert waits == seconds
+
+
+def test_a_push_short_of_time_for_a_wait_asks_once(tmp_path: Path) -> None:
+    """The step as the runner runs it: a gate's time that holds no wait and call ends the gate
+    after its first answer, with the sentence of before."""
+    gate = run_gate(tmp_path, pulls=[ok([])], later=[[ok([pull()])]], more={TOTAL_LIMIT: "2"})
+    not_judged(gate, pr="")
+    assert gate.kinds() == ["pulls"]
 
 
 @pytest.mark.parametrize(
