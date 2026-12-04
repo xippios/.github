@@ -16,9 +16,12 @@ def test_the_workflow_is_conventions_yml() -> None:
 
 
 def test_the_check_is_named_conventions() -> None:
+    """The review's job keeps its id and its name after its gate, a job of its own (step 1 of
+    .github 0.6.0), so a caller's check is still `conventions / conventions`."""
     text = (WORKFLOWS / "conventions.yml").read_text()
     jobs = text.split("\njobs:\n", 1)[1]
-    assert jobs.startswith("  conventions:\n    name: conventions\n")
+    assert jobs.startswith("  gate:\n    name: gate\n")
+    assert "\n  conventions:\n    name: conventions\n    needs: gate\n" in jobs
 
 
 def test_nothing_here_names_the_old_review() -> None:

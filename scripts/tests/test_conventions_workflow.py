@@ -3,7 +3,11 @@ coordinate-core#364, .github#32). The job's own `if:` skips a pull request that 
 and that no other mode could review, so the caller's check reports as skipped and passing
 (.github#47), and any event of the caller that is not a pull request's opening, push, reopening
 or edit, so a caller that also runs on a push to `main` or on a dispatch changes nothing for it
-(step 1 of .github 0.5.0). The step `Gate` of conventions.yml then decides from the caller's
+(step 1 of .github 0.5.0). That condition is the job `gate`'s, and the job `conventions` runs
+where the step `Gate` lets the review run and fails where the job `gate` failed, so a pull request
+that the Gate passes without a review reports the check `conventions / conventions` as skipped, as
+one that the condition skips does (step 1 of .github 0.6.0, .github#172). The step `Gate` of
+conventions.yml decides from the caller's
 `WORKFLOW_CONVENTIONS_MODE` variable, `release` or `all` (step 1.1 of .github 0.5.0), the pull
 request's label `release` and its title whether the review runs, before any checkout or API
 call; the step `Verdict` writes the check's comment in
@@ -456,7 +460,7 @@ def test_a_run_that_reviews_nothing_posts_no_comment(tmp_path: Path, case: dict)
     # gate's `run` and, for a README that links no documents, the material's `review`.
     condition = step_block("Verdict").split("\n", 1)[0]
     assert condition.strip().startswith("if: ")
-    assert "steps.gate.outputs.run == 'true'" in condition
+    assert "needs.gate.outputs.run == 'true'" in condition
     assert "steps.prepare.outputs.review == 'true'" in condition
 
 
@@ -472,16 +476,28 @@ def test_the_gate_reads_the_callers_variable_the_label_and_the_title() -> None:
 # --- the job's own condition -------------------------------------------------------------
 
 
-def job_condition() -> str:
-    """The job's own `if:`, a folded scalar before its steps, joined as YAML folds it."""
-    job = WORKFLOW.split("\njobs:\n", 1)[1].split("\n    steps:\n", 1)[0]
-    assert job.count("\n    if: >-\n") == 1
+def job(name: str) -> str:
+    """The block of the job `name`, up to the next job."""
+    jobs = "\n" + WORKFLOW.split("\njobs:\n", 1)[1]
+    block = jobs.split(f"\n  {name}:\n", 1)[1]
+    return re.split(r"^  [a-z-]+:\n", block, maxsplit=1, flags=re.M)[0]
+
+
+def folded_condition(name: str) -> str:
+    """The `if:` of the job `name`, a folded scalar before its steps, joined as YAML folds it."""
+    header = job(name).split("\n    steps:\n", 1)[0]
+    assert header.count("\n    if: >-\n") == 1
     folded = []
-    for line in job.split("\n    if: >-\n", 1)[1].splitlines():
+    for line in header.split("\n    if: >-\n", 1)[1].splitlines():
         if not line.startswith("      "):
             break
         folded.append(line.strip())
     return " ".join(folded)
+
+
+def job_condition() -> str:
+    """The condition that admits a pull request to the review: the job `gate`'s own `if:`."""
+    return folded_condition("gate")
 
 
 def kept_types() -> list[str]:
@@ -661,6 +677,212 @@ def test_a_skipped_job_hides_no_review_and_no_failure(
     assert bool(skipped) == (mode.lower() in ("", "release") and not labeled(labels))
 
 
+# --- the gate apart from the review (step 1 of .github 0.6.0, .github#172) ---------------
+
+# The step PRs of .github#172: a title that ends in " release" and one that ends in " Release",
+# which the condition admits by their end, compared without case, and the Gate reads as no
+# release PR's.
+STEP_TITLES = [
+    "0.4.0 Step 5: The reference refresh before the release",
+    "0.3.0 Step 3: The reference refresh before the Release",
+]
+# What the job `conventions` says where the job `gate` failed.
+GATE_FAILED = (
+    "conventions: the job gate ended failure, so the review cannot run; the gate's log says why"
+)
+
+
+def review_runs(result: str, run: str, *, cancelled: bool = False) -> bool:
+    """The job `conventions`'s own condition, as the file holds it, after a job `gate` that
+    ended with `result` and wrote `run`, `''` where it wrote none."""
+    context = {
+        "needs": {"gate": {"result": result, "outputs": {"run": run}}},
+        "cancelled()": cancelled,
+    }
+    return holds(folded_condition("conventions"), context)
+
+
+def gate_result(code: int) -> str:
+    """The result of the job `gate` whose step `Gate` ended with `code`."""
+    return "success" if code == 0 else "failure"
+
+
+def test_the_gate_is_a_job_of_its_own_and_the_check_keeps_its_name() -> None:
+    """The job `gate` decides and the job `conventions` reviews, as `conventions-range.yml` keeps
+    its gate and its run apart: the review's check is still `conventions / conventions`, and the
+    gate's is `conventions / gate`."""
+    jobs = WORKFLOW.split("\njobs:\n", 1)[1]
+    assert re.findall(r"^  ([a-z-]+):\n    name: ([a-z-]+)$", jobs, re.M) == [
+        ("gate", "gate"),
+        ("conventions", "conventions"),
+    ]
+    gate_job, review_job = job("gate"), job("conventions")
+    assert "\n    needs: gate\n" in review_job
+    assert "needs:" not in gate_job
+    assert "\n    timeout-minutes: 5\n" in gate_job
+    assert "\n    timeout-minutes: 45\n" in review_job
+    assert "\n    permissions:\n      contents: read\n    outputs:\n" in gate_job
+    assert "\n    permissions:" not in review_job
+    outputs = gate_job.split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+    assert outputs.splitlines() == [
+        "      run: ${{ steps.gate.outputs.run }}",
+        "      release: ${{ steps.gate.outputs.release }}",
+    ]
+
+
+@pytest.mark.parametrize("title", STEP_TITLES)
+@pytest.mark.parametrize("mode", ["", "release", "Release"])
+def test_a_step_pr_whose_title_ends_in_release_reports_the_check_as_skipped(
+    tmp_path: Path, title: str, mode: str
+) -> None:
+    """.github#172: the condition admits the title by its end, without case, the Gate passes it
+    without a review, and the job `conventions` does not run, so the check reports as skipped,
+    as any other step PR's does, and no longer as passed."""
+    assert admitted(mode, title, ())
+    code, out, outputs = gate(tmp_path, mode=mode, title=title)
+    assert (code, outputs) == (0, {"mode": "release", "release": "false", "run": "false"})
+    assert "conventions: not a release PR" in out
+    assert not review_runs(gate_result(code), outputs["run"])
+    assert not admitted(mode, "0.4.0 Step 5: The reference refresh", ())
+
+
+@pytest.mark.parametrize("title", RELEASE_TITLES)
+@pytest.mark.parametrize("labels", [(), ("release",)])
+def test_a_release_pr_is_reviewed_after_the_gate(
+    tmp_path: Path, title: str, labels: tuple[str, ...]
+) -> None:
+    assert admitted("", title, labels)
+    code, _out, outputs = gate(tmp_path, title=title, labels=labels)
+    assert (code, outputs["run"]) == (0, "true")
+    assert review_runs(gate_result(code), outputs["run"])
+
+
+@pytest.mark.parametrize("mode", ["", "release", "all", "ALL"])
+@pytest.mark.parametrize("labels", [(), ("release",)])
+@pytest.mark.parametrize(
+    "who",
+    [{}, {"key": False}, {"author": "dependabot[bot]", "actor": "dependabot[bot]"}],
+    ids=["an opener", "no key", "Dependabot"],
+)
+def test_the_check_reports_as_skipped_wherever_the_gate_runs_no_review(
+    tmp_path: Path, mode: str, labels: tuple[str, ...], who: dict
+) -> None:
+    """Every pull request that the condition admits and the Gate passes without a review reports
+    `conventions / conventions` as skipped, and every one that the Gate lets through is reviewed:
+    the job runs exactly where a review runs."""
+    for title in ("feat: a change", *STEP_TITLES, *RELEASE_TITLES, *OTHER_TITLES):
+        if not admitted(mode, title, labels):
+            continue
+        code, _out, outputs = gate(tmp_path, mode=mode, title=title, labels=labels, **who)
+        if code != 0:
+            continue
+        assert review_runs(gate_result(code), outputs["run"]) is (outputs["run"] == "true"), title
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"mode": "off", "title": "0.7.4 Release"},
+        {"mode": "relase", "title": "feat: a change"},
+        {"mode": "all", "author": "some-app[bot]"},
+        {"mode": "all", "key": False, "fork": True},
+        {"mode": "release", "title": "0.7.4 Release", "key": False},
+    ],
+    ids=["off", "a wrong mode", "an App", "a fork", "no key"],
+)
+def test_a_gate_that_fails_fails_the_check(tmp_path: Path, case: dict) -> None:
+    """Where the Gate fails, the job `conventions` runs and its first step fails, naming the job
+    `gate`, so the check `conventions / conventions` fails as it did when the Gate was its step,
+    and skips nothing that it would have failed."""
+    code, _out, outputs = gate(tmp_path, **case)
+    assert code == 1
+    assert outputs.get("run") != "true"
+    assert review_runs(gate_result(code), outputs.get("run", ""))
+    env = {**job_env(tmp_path, GH_LOG), "RESULT": gate_result(code)}
+    done = run_step(FAIL_STEP, env)
+    assert done.returncode == 1
+    assert done.stdout == f"{GATE_FAILED}\n"
+    assert (tmp_path / "summary.md").read_text() == f"{GATE_FAILED}\n"
+
+
+@pytest.mark.parametrize(
+    ("result", "run", "cancelled", "runs"),
+    [
+        ("skipped", "", False, False),
+        ("success", "false", False, False),
+        ("success", "", False, False),
+        ("success", "true", False, True),
+        ("failure", "", False, True),
+        ("failure", "true", False, True),
+        ("cancelled", "", False, True),
+        ("success", "true", True, False),
+        ("failure", "", True, False),
+    ],
+)
+def test_the_review_runs_where_the_gate_lets_it_and_where_the_gate_failed(
+    result: str, run: str, cancelled: bool, runs: bool
+) -> None:
+    """A gate that the condition skipped skips the review too, as before; one that passed
+    without a review skips it; one that lets the review run, or that ended any other way than
+    passed, a timeout included, starts it; and a cancelled run starts nothing."""
+    assert review_runs(result, run, cancelled=cancelled) is runs
+
+
+@pytest.mark.parametrize(
+    ("result", "fails"), [("success", False), ("failure", True), ("cancelled", True)]
+)
+def test_the_first_step_fails_where_the_gate_did_not_pass(result: str, fails: bool) -> None:
+    condition = condition_of(step_block(FAIL_STEP))
+    assert condition == "needs.gate.result != 'success'"
+    assert holds(condition, {"needs": {"gate": {"result": result}}}) is fails
+    assert "RESULT: ${{ needs.gate.result }}" in step_block(FAIL_STEP)
+    assert job_steps()[0][0] == FAIL_STEP
+
+
+def test_the_readme_says_the_gate_apart_and_where_the_check_reports_as_skipped() -> None:
+    section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
+    section = section.split("**`.github/workflows/conventions-range.yml`**", 1)[0]
+    flat = " ".join(section.split())
+    for text in (
+        (
+            "check `conventions / conventions`, after its gate tells whether the review runs, "
+            "check `conventions / gate`"
+        ),
+        "The job `conventions` needs the job `gate` and runs where the Gate lets the review run",
+        (
+            'such as a step PR whose title ends in " release" or " Release", reports '
+            "`conventions / conventions` as skipped too"
+        ),
+        "never as passed where no review ran (https://github.com/xippios/.github/issues/172)",
+        (
+            "Where the job `gate` ran and did not pass, as where the Gate fails, the job "
+            "`conventions` runs and fails at its first step, naming the job `gate`"
+        ),
+        "the job `gate`, which the condition above admits, checks the script out",
+        "narrowed to `contents: read`; it times out after 5 minutes",
+        "writes `run` and `release` to its outputs, which the job `conventions` reads",
+        "Either way the check `conventions / conventions` reports as skipped",
+        (
+            "gets the Gate's notice in the job `gate`, and its check `conventions / conventions` "
+            "reports as skipped"
+        ),
+        "the job summary of the job `gate` says so where the review runs",
+    ):
+        assert text in flat, text
+    assert "ends green with the notice" not in flat
+    assert "passes with the Gate's notice" not in flat
+    assert "the step after it waits" not in flat
+    # The wiring's sentence on the jobs of a caller without a condition of its own.
+    wiring = README.split("\n## Wiring and check contexts\n", 1)[1].split("\n## ", 1)[0]
+    wiring = " ".join(wiring.split())
+    assert (
+        "the review's gate decides in its own condition, under `conventions.yml` above, and the "
+        "check `conventions / conventions` reports skipped and passing on a pull request that "
+        "condition skips (https://github.com/xippios/.github/issues/47) or that the Gate passes "
+        "without a review (https://github.com/xippios/.github/issues/172)" in wiring
+    )
+
+
 # --- the steps after the gate ------------------------------------------------------------
 
 
@@ -668,7 +890,7 @@ def test_the_review_and_the_verdict_wait_for_the_documents() -> None:
     prepare = step_block("Prepare the review material")
     assert "id: prepare" in prepare
     assert "MAIN: origin/${{ github.event.repository.default_branch }}" in prepare
-    assert "RELEASE: ${{ steps.gate.outputs.release }}" in prepare
+    assert "RELEASE: ${{ needs.gate.outputs.release }}" in prepare
     assert '--main "$MAIN"' in prepare
     assert "set -- --release" in prepare
     for name in ("Review", "Verdict"):
@@ -678,9 +900,9 @@ def test_the_review_and_the_verdict_wait_for_the_documents() -> None:
     assert "fetch-depth: 0" in step_block("Check out the pull request head with full history")
 
 
-def job_steps() -> list[tuple[str, str]]:
-    """The job's steps in order, each its name and its block up to the next step."""
-    steps = WORKFLOW.split("\n    steps:\n", 1)[1]
+def job_steps(name: str = "conventions") -> list[tuple[str, str]]:
+    """The steps of the job `name` in order, each its name and its block up to the next step."""
+    steps = job(name).split("\n    steps:\n", 1)[1]
     blocks = re.split(r"^      - name: ", steps, flags=re.M)[1:]
     return [(block.split("\n", 1)[0], block) for block in blocks]
 
@@ -704,13 +926,14 @@ SCRIPT_STEP = "Check out the review script from xippios/.github"
 HEAD_STEP = "Check out the pull request head with full history"
 WAIT_STEP = "Wait 60 seconds before reading the pull request"
 GATE_CHECKOUT = "Check out the script for the gate from xippios/.github"
+FAIL_STEP = "Fail where the gate failed"
 
 
 def test_the_script_is_checked_out_before_the_gate_with_no_condition() -> None:
     """The Gate calls the script, so a first step checks it out, as the checkout after the
     head's does, into a workspace that holds nothing of the pull request yet (step 2 of
-    .github 0.5.0)."""
-    (first, block), (second, _gate) = job_steps()[:2]
+    .github 0.5.0). The two are the job `gate` (step 1 of .github 0.6.0)."""
+    [(first, block), (second, _gate)] = job_steps("gate")
     assert second == "Gate"
     assert first.startswith("Check out")
     assert condition_of(block) is None
@@ -727,23 +950,28 @@ def test_the_script_is_checked_out_before_the_gate_with_no_condition() -> None:
 def test_everything_after_the_gate_waits_for_its_output() -> None:
     """A pull request that the Gate turns away costs one checkout of the script, and no
     checkout of the head, no key and no model call. The head's checkout empties the workspace,
-    so the script is checked out again after it, where Prepare's check of a link reads it."""
+    so the script is checked out again after it, where Prepare's check of a link reads it. The
+    job `conventions` reads the Gate's output from the job `gate`, and each of its steps after
+    the first still carries it (step 1 of .github 0.6.0)."""
     names = [name for name, _block in job_steps()]
-    assert names[2:6] == [WAIT_STEP, HEAD_STEP, SCRIPT_STEP, "Install uv"]
+    assert names[1:5] == [WAIT_STEP, HEAD_STEP, SCRIPT_STEP, "Install uv"]
     assert names[-3:] == ["Prepare the review material", "Review", "Verdict"]
-    for name, block in job_steps()[2:]:
-        assert "steps.gate.outputs.run == 'true'" in str(condition_of(block)), name
+    for name, block in job_steps()[1:]:
+        assert "needs.gate.outputs.run == 'true'" in str(condition_of(block)), name
+    assert "steps.gate." not in job("conventions")
 
 
 # --- the wait (step 6.2 of .github 0.5.0, .github#147) -----------------------------------
 
 
 def test_the_wait_stands_after_the_gate_and_before_the_head_and_the_material() -> None:
-    """No step but the Gate's own comes before it, the script's checkout and the Gate, and the
-    run that judges checks the head out and prepares its material after it, so it reads the pull
-    request as it stands a minute after the Gate."""
+    """No step but the Gate's own comes before it, the script's checkout and the Gate in the job
+    `gate`, and the step that fails where that job failed, and the run that judges checks the head
+    out and prepares its material after it, so it reads the pull request as it stands a minute
+    after the Gate."""
+    assert [name for name, _block in job_steps("gate")] == [GATE_CHECKOUT, "Gate"]
     names = [name for name, _block in job_steps()]
-    assert names[:3] == [GATE_CHECKOUT, "Gate", WAIT_STEP]
+    assert names[:2] == [FAIL_STEP, WAIT_STEP]
     assert names.count(WAIT_STEP) == 1
     wait = names.index(WAIT_STEP)
     assert wait < names.index(HEAD_STEP) < names.index("Prepare the review material")
@@ -754,10 +982,10 @@ def test_the_wait_carries_the_gates_condition_and_a_skipped_run_does_not_wait() 
     """The wait carries the condition of the steps after the Gate, so a run that the Gate turns
     away ends without it, and a run that it lets through waits."""
     condition = condition_of(step_block(WAIT_STEP))
-    assert condition == "steps.gate.outputs.run == 'true'"
+    assert condition == "needs.gate.outputs.run == 'true'"
     assert condition == condition_of(step_block(HEAD_STEP))
     for run, waits in (("true", True), ("false", False), ("", False)):
-        assert holds(condition, {"steps": {"gate": {"outputs": {"run": run}}}}) is waits, run
+        assert holds(condition, {"needs": {"gate": {"outputs": {"run": run}}}}) is waits, run
 
 
 def test_the_wait_sleeps_60_seconds_fixed_and_nothing_else() -> None:
@@ -770,7 +998,9 @@ def test_the_wait_sleeps_60_seconds_fixed_and_nothing_else() -> None:
     assert step(WAIT_STEP) == "sleep 60\n"
     assert WORKFLOW.count("sleep") == 1
     group = "conventions-${{ github.repository }}-${{ github.event.pull_request.number }}"
-    assert f"    concurrency:\n      group: {group}\n      cancel-in-progress: true\n" in WORKFLOW
+    concurrency = f"    concurrency:\n      group: {group}\n      cancel-in-progress: true\n"
+    assert concurrency in job("conventions")
+    assert "concurrency:" not in job("gate")
 
 
 def test_the_readme_says_the_wait_where_and_why() -> None:
@@ -780,8 +1010,8 @@ def test_the_readme_says_the_wait_where_and_why() -> None:
     section = section.split("\n  - **The events**", 1)[0]
     flat = " ".join(section.split())
     assert (
-        "Where the Gate lets a review run, the step after it waits 60 seconds before the head is "
-        "checked out and the material prepared" in flat
+        "Where the Gate lets a review run, the job `conventions` waits 60 seconds at its start, "
+        "before the head is checked out and the material prepared" in flat
     )
     assert "a run that the Gate skips does not wait" in flat
     assert "neither does a run on a range, since no edit follows the merge it judges" in flat
@@ -854,7 +1084,8 @@ def test_the_gate_and_the_docstring_name_the_mode_and_its_two_values() -> None:
     assert "`Off`" not in gate_comment
     assert "WORKFLOW_CONVENTIONS_MODE" in " ".join(fr.__doc__.split())
     assert "naming the three" not in gate_comment
-    assert "#" not in WORKFLOW.split("\njobs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+    for name in ("gate", "conventions"):
+        assert "#" not in job(name).split("\n    steps:\n", 1)[0], name
 
 
 def test_the_readmes_callers_run_on_no_label() -> None:

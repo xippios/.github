@@ -29,6 +29,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import conventions as fr
 import pytest
 import stub_gh
 from expressions import holds, runs
@@ -338,7 +339,8 @@ def test_the_range_narrows_its_permissions_to_what_it_uses() -> None:
 
 def test_the_range_times_out_as_the_review_and_cancels_the_older_run_of_its_ref() -> None:
     job = range_job()
-    review_timeout = re.search(r"^    timeout-minutes: ([0-9]+)$", REVIEW_TEXT, re.M)
+    review_job = REVIEW_TEXT.split("\n  conventions:\n", 1)[1]
+    review_timeout = re.search(r"^    timeout-minutes: ([0-9]+)$", review_job, re.M)
     assert job["timeout-minutes"] == review_timeout.group(1) == "45"
     assert job["concurrency"] == {
         "group": "conventions-range-${{ github.repository }}-${{ github.ref }}",
@@ -742,6 +744,24 @@ def test_the_readme_says_what_the_gate_decides_case_by_case() -> None:
     # No record that a reader of this public repository cannot open.
     assert "coordinate-core#" not in flat
     assert "coordinate-core/issues" not in flat
+
+
+def test_the_readme_says_that_a_push_asks_again_before_no_merge_made_it() -> None:
+    """.github#179: the entry names the waits as the script holds them, that they fit in the
+    gate's time, and that a dispatch asks once."""
+    waits = [str(seconds) for seconds in fr.MERGE_WAITS]
+    named = ", ".join(waits[:-1]) + " and " + waits[-1]
+    flat = entry()
+    for text in (
+        "GitHub can name the pull request of a merge only seconds after the push",
+        f"the gate asks again after {named} seconds",
+        "as long as the wait and a whole call fit in its time",
+        "(https://github.com/xippios/.github/issues/179)",
+        "a dispatch asks once",
+        "The waits of a push count against the 240 seconds",
+    ):
+        assert text in flat, text
+    assert "the gate waits for nothing." not in flat
 
 
 def test_the_readme_says_what_the_range_judges_and_what_its_check_means() -> None:

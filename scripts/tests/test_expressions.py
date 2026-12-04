@@ -71,6 +71,35 @@ def test_the_evaluator_refuses_what_it_does_not_know(condition: str) -> None:
         holds(condition, context(MODE="all"))
 
 
+@pytest.mark.parametrize(
+    ("condition", "cancelled", "expected"),
+    [
+        ("!cancelled()", False, True),
+        ("!cancelled()", True, False),
+        ("cancelled()", True, True),
+        ("!vars.UNSET", False, True),
+        ("!vars.MODE", False, False),
+        ("!(vars.MODE == 'all')", False, False),
+        ("!vars.UNSET == fromJSON('true')", False, True),
+        ("vars.MODE == 'all' && !cancelled()", False, True),
+        ("vars.MODE == 'all' && !cancelled()", True, False),
+        ("vars.MODE != 'all' || !cancelled() && vars.UNSET == ''", False, True),
+    ],
+)
+def test_the_evaluator_reads_a_negation_and_whether_the_run_was_cancelled(
+    condition: str, cancelled: bool, expected: bool
+) -> None:
+    """`!` binds tighter than a comparison, as GitHub's does, and `cancelled()` reads the run's
+    state that the test gives (step 1 of .github 0.6.0)."""
+    assert holds(condition, {**context(MODE="all"), "cancelled()": cancelled}) is expected
+
+
+@pytest.mark.parametrize("condition", ["cancelled", "cancelled(vars.MODE)", "!", "vars.MODE !"])
+def test_the_evaluator_refuses_a_status_function_out_of_its_form(condition: str) -> None:
+    with pytest.raises(OutsideError):
+        holds(condition, {**context(MODE="all"), "cancelled()": False})
+
+
 def test_runs_gives_the_event_name_and_the_variables_alone() -> None:
     assert runs("github.event_name == 'push' && vars.X != 'off'", "push", {})
     assert not runs("github.event_name == 'push' && vars.X != 'off'", "push", {"X": "OFF"})

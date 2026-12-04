@@ -1,19 +1,24 @@
 """The conditions of the workflows and the trigger files as GitHub evaluates them, in the subset
 the tests know: string literals in single quotes, the properties of the context a test gives, an
-object filter `.*.`, the functions `contains`, `startsWith`, `endsWith` and `fromJSON`, `==` and
-`!=`, `&&`, `||` and parentheses. Strings compare without case, `&&` and `||` give one of their
-operands as GitHub's do, and a variable that neither the repository nor the organization sets
-reads as ''. A property that the context does not hold, a comparison of two values of different
-kinds and any form outside the subset raise `OutsideError` instead of being guessed."""
+object filter `.*.`, the functions `contains`, `startsWith`, `endsWith` and `fromJSON`, the status
+function `cancelled()`, `!`, `==` and `!=`, `&&`, `||` and parentheses. Strings compare without
+case, `&&` and `||` give one of their operands as GitHub's do, and a variable that neither the
+repository nor the organization sets reads as ''. `cancelled()` reads whether the run was
+cancelled from the context's key `cancelled()`, which a test gives where a condition calls it and
+which no property can name (step 1 of .github 0.6.0). A property that the context does not hold,
+a comparison of two values of different kinds and any form outside the subset raise
+`OutsideError` instead of being guessed."""
 
 import json
 import re
 
 TOKEN = re.compile(
-    r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<op>==|!=|&&|\|\||[(),])"
+    r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<op>==|!=|&&|\|\||[(),!])"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*(?:\.(?:[A-Za-z_][A-Za-z0-9_-]*|\*))*))"
 )
 FUNCTIONS = ("contains", "startsWith", "endsWith", "fromJSON")
+# The status functions that the evaluator knows, each read from the context's key of its call.
+STATUS = ("cancelled",)
 
 
 class OutsideError(ValueError):
@@ -140,6 +145,8 @@ class Parser:
 
     def primary(self) -> object:
         kind, word = self.take()
+        if (kind, word) == ("op", "!"):
+            return not truthy(self.primary())
         if (kind, word) == ("op", "("):
             value = self.either()
             self.take(")")
@@ -148,6 +155,12 @@ class Parser:
             return word[1:-1].replace("''", "'")
         if kind != "name":
             raise OutsideError(f"unexpected {word!r}")
+        if word in STATUS and self.peek() == ("op", "("):
+            self.take()
+            self.take(")")
+            if f"{word}()" not in self.context:
+                raise OutsideError(f"{word}() without the run's state in the context")
+            return self.context[f"{word}()"] is True
         if self.peek() == ("op", "("):
             if word not in FUNCTIONS:
                 raise OutsideError(f"unknown function {word}")
