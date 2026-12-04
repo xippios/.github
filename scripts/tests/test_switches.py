@@ -127,12 +127,13 @@ def test_each_workflow_either_carries_a_switch_or_never_does() -> None:
 @pytest.mark.parametrize("name", UNSWITCHED)
 def test_a_workflow_that_proves_a_change_reads_no_switch(name: str) -> None:
     """Neither `site-tests.yml` nor `ci.yml` names a variable `WORKFLOW_<NAME>` or holds the word
-    `vars` at all, so no reference to the context, dotted, indexed or whole as in `toJSON(vars)`,
-    lets a value of the repository or of the organization skip it (.github#134, finding 2 of the
-    review of .github#193)."""
+    `vars` at all, in any case, since the runner reads a context's name without case, so no
+    reference to the context, dotted, indexed or whole as in `toJSON(vars)`, lets a value of the
+    repository or of the organization skip it (.github#134, finding 2 of the first review of
+    .github#193 and finding 1 of its second)."""
     text = (WORKFLOWS / name).read_text()
     assert "WORKFLOW_" not in text
-    assert re.search(r"\bvars\b", text) is None
+    assert re.search(r"\bvars\b", text, re.IGNORECASE) is None
 
 
 # --- the README --------------------------------------------------------------------------
