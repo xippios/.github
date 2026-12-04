@@ -1066,12 +1066,15 @@ def test_the_readme_describes_the_review_by_mode() -> None:
     assert "read without case" in flat
     assert "sdk-core" not in section
     assert "`--docs`" not in README
-    # The events the job runs on, and that a caller on more events changes nothing for it.
+    # The events the job `gate` runs on, the job `conventions` after it (step 1 of .github
+    # 0.6.0), and that a caller on more events changes nothing for it.
     assert (
-        "the job runs on a pull request's opening, push, reopening and edit alone, the event "
-        "`pull_request` with the types `opened`, `synchronize`, `reopened` and `edited`, and is "
-        "skipped on any other event of its caller" in flat
+        "the job `gate` runs on a pull request's opening, push, reopening and edit alone, the "
+        "event `pull_request` with the types `opened`, `synchronize`, `reopened` and `edited`, "
+        "and is skipped, and the job `conventions` with it, on any other event of its caller"
+        in flat
     )
+    assert "the job runs on a pull request's opening" not in flat
     assert "`github.event_name` and `github.event.action`" in flat
     assert "a caller that runs on those four alone sees no change" in flat
 
