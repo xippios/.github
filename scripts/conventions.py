@@ -10,8 +10,9 @@ The job ``gate`` of conventions-range.yml runs ``range-gate``. ``gate``, ``verdi
 ``range-gate`` need the standard library alone, so the runner's ``python3 -I`` runs them before
 and without uv; the review imports ``anthropic`` where it calls the API.
 
-- ``gate`` reads the environment of the workflow's Gate step and writes ``mode``, ``release``
-  and ``run`` to the step's outputs, its notice to the log and the job summary.
+- ``gate`` reads the environment of the Gate step of the workflow's job ``gate`` and writes
+  ``mode``, ``release`` and ``run`` to the step's outputs, which the job ``conventions`` reads,
+  its notice to the log and the job summary.
 - ``prepare`` writes the material the review judges to ``.review/`` in the checkout of the
   pull request's head, after emptying it: ``diff.patch`` and ``log.txt`` of the range (merge
   base to head; on a release pull request, ``--release``, from the last release tag reachable
@@ -91,7 +92,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   workflow's token alone, and writes ``run`` and ``pr`` to the step's outputs and one sentence
   to the log and the job summary: a dispatch always judges the range, and a push to the default
   branch judges it where the pull request whose merge made the commit is no release PR, carries
-  a milestone and closes every open step of it (step 3 of .github 0.5.0).
+  a milestone and closes every open step of it (step 3 of .github 0.5.0). A push whose answer
+  names no such pull request is asked again after a few seconds, a few times, before the gate
+  says that no merge made the commit (``merged_pull_of_push``, .github#179).
 - ``range-key``, ``range-prepare`` and ``range-verdict`` are the steps of the job ``range`` of
   conventions-range.yml (step 3.1 of .github 0.5.0), which runs ``review`` between the last
   two. ``range-key`` fails where the caller passed no key, with the sentence of ``gate``,
@@ -3494,7 +3497,7 @@ def transient(exc: anthropic.AnthropicError | httpx2.HTTPError) -> bool:
     return isinstance(exc, anthropic.APIConnectionError | httpx2.HTTPError)
 
 
-def wait(seconds: int) -> None:
+def wait(seconds: float) -> None:
     """Wait ``seconds`` before a request is tried again; the tests record the waits instead."""
     time.sleep(seconds)
 
@@ -3883,6 +3886,12 @@ GATE_CALL_SECONDS = 30
 GATE_SECONDS = 240
 CALL_LIMIT_ENV = "RANGE_GATE_CALL_SECONDS"
 TOTAL_LIMIT_ENV = "RANGE_GATE_SECONDS"
+# The waits of a push before each answer after the first (.github#179): GitHub can name the pull
+# request of a merge commit only seconds after the push, so the gate asks again before it says that
+# no merge made the commit. A wait is taken where it and a whole call fit in the gate's time, and
+# a test shortens each by its variable, as it does the limits above.
+MERGE_WAITS = (5, 10, 15)
+WAIT_LIMIT_ENV = "RANGE_GATE_WAIT_SECONDS"
 MILESTONE_ISSUES = """\
 query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -3954,13 +3963,17 @@ class Budget:
         self.total = total
         self.deadline = time.monotonic() + total
 
+    def left(self) -> float:
+        """The seconds of the gate's time that are left."""
+        return self.deadline - time.monotonic()
+
     def ran_out(self) -> str:
         """The class of the error where the gate's time ran out."""
         return f"the gate's time ran out after {self.total:g} seconds"
 
     def seconds(self, what: str) -> float:
         """The time the next call reading ``what`` may take; GateError where none is left."""
-        left = self.deadline - time.monotonic()
+        left = self.left()
         if left <= 0:
             raise GateError(f"reading {what} failed: {self.ran_out()}")
         return min(self.call, left)
@@ -4054,6 +4067,26 @@ def merged_pull(repo: str, sha: str, budget: Budget) -> MergedPull | None:
     except (ShapeError, AttributeError) as exc:
         raise _shape(what) from exc
     return None
+
+
+def merged_pull_of_push(repo: str, sha: str, budget: Budget) -> MergedPull | None:
+    """The merged pull request whose merge commit is the pushed ``sha``; None after the last answer.
+
+    GitHub can name the pull request of a merge commit only seconds after the push (.github#179),
+    so where an answer names none the gate asks again after each of MERGE_WAITS, each shortened by
+    WAIT_LIMIT_ENV alone. A wait is taken only where it and a whole call still fit in the time of
+    ``budget``, so the gate ends with its sentence within its bound and never fails for a wait.
+    """
+    pull = merged_pull(repo, sha, budget)
+    for seconds in MERGE_WAITS:
+        if pull is not None:
+            break
+        pause = gate_limit(WAIT_LIMIT_ENV, seconds)
+        if pause + budget.call > budget.left():
+            break
+        wait(pause)
+        pull = merged_pull(repo, sha, budget)
+    return pull
 
 
 def _connection(
@@ -4183,7 +4216,7 @@ def range_decision(
             f"`{printable(default)}`"
         )
         return False, "", f"{NOT_JUDGED} {why}."
-    pull = merged_pull(repo, sha, budget)
+    pull = merged_pull_of_push(repo, sha, budget)
     if pull is None:
         return False, "", f"{NOT_JUDGED} no pull request's merge made {short}."
     pr = str(pull.number)
@@ -4213,8 +4246,9 @@ def range_gate(summary: str | None) -> int:
     job summary; it exits 1 where it cannot decide, and ``run`` is never ``true`` then.
 
     A dispatch always judges the range, on any ref, and ``pr`` names the pull request whose
-    merge made the commit where there is one. A push judges it where it is to the default
-    branch and the merged pull request whose merge commit is the pushed commit is no release
+    merge made the commit where there is one; it asks once. A push judges it where it is to the
+    default branch and the merged pull request whose merge commit is the pushed commit, asked
+    again after a few seconds where an answer names none (``merged_pull_of_push``), is no release
     PR, carries a milestone, and closes every open step of that milestone (``open_steps``,
     ``is_step``): GitHub closes the issues that a merged pull request closes seconds after the
     merge, so a step that the pull request closes counts as closed though the answer still shows

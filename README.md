@@ -67,7 +67,8 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   A line that must keep a British word, such as a compatibility read of an old key, carries
   codespell's inline `codespell:ignore` comment.
 - **`.github/workflows/conventions.yml`**, the conventions review, judges a pull request
-  against its repository's own documents, check `conventions / conventions`. It runs on a pull
+  against its repository's own documents, check `conventions / conventions`, after its gate
+  tells whether the review runs, check `conventions / gate`. It runs on a pull
   request's opening, push, reopening and edit, and on no other event of its caller (the events,
   below). The calling file hands over the secrets `ANTHROPIC_API_KEY` and
   `DOCUMENTS_READ_TOKEN`, both optional, by name, and no input. Permissions: `contents: read`,
@@ -100,9 +101,10 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   key, and the waits and the tries of a request tried again (the keys, below) count against them;
   a review the timeout ends returns no verdict and writes no summary line, while its job log still
   names each try. A new push or edit
-  of the pull request cancels the run that still reviews its state before. Where the Gate lets a
-  review run, the step after it waits 60 seconds before the head is checked out and the material
-  prepared; a run that the Gate skips does not wait, and neither does a run on a range, since no
+  of the pull request that the Gate lets through cancels the run that still reviews its state
+  before. Where the Gate lets a review run, the job `conventions` waits 60 seconds at its start,
+  before the head is checked out and the material prepared; a run that the Gate skips does not
+  wait, and neither does a run on a range, since no
   edit follows the merge it judges. A push or an edit that follows within that minute, as an edit
   of the description often follows a push by seconds, cancels the run before it made a model call,
   and the run that judges reads the pull request as it then stands
@@ -116,12 +118,20 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     four alone sees no change.
   - **The release pull request** (https://github.com/xippios/.github/issues/47): one labeled
     `release`, or titled `<version> Release` (`docs/style/pulls.md#release-pr` of a coordinate
-    root), on any branch. The job's own `if:`
+    root), on any branch. The condition of the job `gate`
     skips any other pull request unless the mode is `all` or a value the Gate refuses, so a
     caller needs no condition of its own: its check `conventions / conventions` reports as
     skipped and passing, and no runner starts. GitHub's expressions know no regular expression
     and compare without case, so the condition admits a title by its end, a space and
-    `Release`, and the Gate below matches it whole, stripped of white space at its ends. A caller
+    `Release`, and the Gate below matches it whole, stripped of white space at its ends. The
+    job `conventions` needs the job `gate` and runs where the Gate lets the review run, so a
+    pull request that the condition admits and the Gate passes without a review, such as a step
+    PR whose title ends in " release" or " Release", reports `conventions / conventions` as
+    skipped too, as every other step PR does, and never as passed where no review ran
+    (https://github.com/xippios/.github/issues/172); the gate's own check carries its notice.
+    Where the job `gate` ran and did not pass, as where the Gate fails, the job `conventions`
+    runs and fails at its first step, naming the job `gate`, so the check
+    `conventions / conventions` fails as before. A caller
     runs on no label, so a label set after the opening counts from the next push or edit.
   - **The mode**: the caller's variable `WORKFLOW_CONVENTIONS_MODE`, read from the calling
     repository, where a repository variable overrides the organization's by GitHub's
@@ -129,7 +139,8 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     `release`, the default when neither is set, reviews a release pull request. `all` reviews
     every pull request. Any other value, `off` among them, fails the check and names the two. A
     pull request the condition skips gets no notice, since no job runs; one it admits that the
-    mode does not review passes with the Gate's notice. A pull request that no mode reviews
+    mode does not review gets the Gate's notice in the job `gate`, and its check
+    `conventions / conventions` reports as skipped. A pull request that no mode reviews
     makes no API call and needs no key. The mode reads the title and the label, so a caller
     runs on `edited` too, and a label set after the opening counts from the next push or edit.
   - **The documents**: the ones the repository's `README.md` links under `## Documents`, read on
@@ -173,7 +184,8 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     quote the documents it judges by, so in a public repository they would publish a private
     document's text, and in a private repository they can show the sibling's text to everyone
     who reads that repository. A public repository that passes the secret reads as one that
-    passes none, and its job summary says so where the review runs, from the Gate, which learns
+    passes none, and the job summary of the job `gate` says so where the review runs, from the
+    Gate, which learns
     whether the secret was passed and never its value: a private sibling's document fails its
     check and names it. Where the check uses the token, it asks GitHub for
     another repository's file with the workflow's token first, and only where GitHub answers
@@ -210,18 +222,23 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     the commit its `uses:` resolved to (`@main`). The review no longer runs on this
     repository's own pull requests (C58). actionlint 1.7.12 does not know the property yet, so
     `.github/actionlint.yaml` ignores that one error in `conventions.yml` and in
-    `conventions-range.yml`, whose two jobs check the script out the same way.
+    `conventions-range.yml`, whose two jobs each check the script out the same way.
   - **Identity**: the review runs on the workflow token (`github.token`), so its comment
     comes from `github-actions[bot]`. It did so under the action too, whose Claude GitHub
     App token exchange skips every pull request whose calling workflow differs from the
     one on the default branch, which would have left adoption PRs without a verdict
     (decided 2026-10-26).
-  - **Gate** (`conventions.py gate`): it decides after the checkout of the script alone, so a
+  - **Gate** (`conventions.py gate`): the job `gate`, which the condition above admits, checks
+    the script out and runs it on the runner's `python3` with `-I`, with the workflow's token
+    narrowed to `contents: read`; it times out after 5 minutes and writes `run` and `release`
+    to its outputs, which the job `conventions` reads. The Gate decides after the checkout of
+    the script alone, so a
     pull request it turns away gets no checkout of its head, no key and no API call. In order:
     a Dependabot pull request (its author and the triggering actor both
-    `dependabot[bot]`) ends green with the notice "conventions: Dependabot PR, reviewed by
-    `ci` only", since Dependabot runs get no Actions secrets. A pull request the job's
-    condition admits and the mode does not review ends green with its notice. A pull request
+    `dependabot[bot]`) ends the job `gate` green with the notice "conventions: Dependabot PR,
+    reviewed by `ci` only", since Dependabot runs get no Actions secrets. A pull request the
+    condition admits and the mode does not review ends it green with its notice. Either way
+    the check `conventions / conventions` reports as skipped. A pull request
     opened or updated by any other GitHub App (a login ending in `[bot]`) gets no review and
     fails by design, with
     "conventions: a pull request opened or updated by a GitHub App gets no review", as the
@@ -451,8 +468,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     request whose merge made the commit where there is one.
   - **A push** is judged where the merge that made it completes a package, read in this order.
     A push to a branch other than the default branch is not judged. The pull request is the
-    merged one among the commit's pull requests whose merge commit is the pushed commit, and
-    a push without one is not judged. A release pull request, labeled `release` or titled
+    merged one among the commit's pull requests whose merge commit is the pushed commit.
+    GitHub can name the pull request of a merge only seconds after the push, so where an answer
+    names no such pull request the gate asks again after 5, 10 and 15 seconds, as long as the
+    wait and a whole call fit in its time, and only a push that the last answer names none for
+    is not judged (https://github.com/xippios/.github/issues/179); a dispatch asks once. A pull request that
+    a later answer names is judged by the rules that follow, as one the first names. A release
+    pull request, labeled `release` or titled
     `<version> Release`, is not judged, since its own review judged it, and neither is a pull
     request without a milestone. Then the gate reads the open issues of the milestone, keeps
     its steps and takes out those that the pull request closes: a step left holds the range,
@@ -464,12 +486,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     could not be read.
   - **The closing issues**: GitHub closes the issues that a merged pull request closes seconds
     after the merge, so a step that the pull request closes counts as closed though the answer
-    still shows it open, and the gate waits for nothing. Only the closing issues of the calling
-    repository count, and the gate reads every page of them.
+    still shows it open, and the gate waits for nothing there. Only the closing issues of the
+    calling repository count, and the gate reads every page of them.
   - **The reads**: the open issues are read from the milestone itself, page by page, never by
     a search, whose index can lag just after a merge. A call of `gh` gets at most 30 seconds
     and all of them together 240 seconds, so the gate ends with its line a minute before the
-    job's timeout, and each read stops at its fiftieth page. An error fails closed: a call of
+    job's timeout, and each read stops at its fiftieth page. The waits of a push count against
+    the 240 seconds. An error fails closed: a call of
     `gh` that fails, does not run or does not come back in its time, an answer that does not
     parse or one of another shape, a GraphQL answer with errors and a read past its fiftieth
     page end the job red with a line that names the call and the class of the error, never
@@ -689,14 +712,16 @@ GitHub starts a workflow on a label of any name and reports a head's checks from
 run, so the run of a label could stand for the head. A label set
 after the opening, `release` among them, counts from the next push or edit. The jobs of a
 `gates.yml` or an `organization.yml` carry no `if:`, so each run reports every check: the
-review's job decides in its own condition, under `conventions.yml` above, and its check reports
-skipped and passing on a pull request that condition skips
-(https://github.com/xippios/.github/issues/47).
+review's gate decides in its own condition, under `conventions.yml` above, and the check
+`conventions / conventions` reports skipped and passing on a pull request that condition skips
+(https://github.com/xippios/.github/issues/47) or that the Gate passes without a review
+(https://github.com/xippios/.github/issues/172).
 
 | Workflow | Caller job | Check context |
 | --- | --- | --- |
 | `spelling.yml` | `spelling` | `spelling / spelling` |
 | `conventions.yml` | `conventions` | `conventions / conventions` |
+| `conventions.yml` | `conventions` | `conventions / gate` |
 | `conventions-range.yml` | `range` | `range / range` |
 | `conventions-range.yml` | `range` | `range / gate` |
 | `adr-index.yml` | `adr-index` | `adr-index / adr-index` |
