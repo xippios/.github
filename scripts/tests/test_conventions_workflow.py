@@ -897,14 +897,19 @@ def test_the_readme_says_the_gate_apart_and_where_the_check_reports_as_skipped()
             "Gate fails, the job `conventions` runs and fails at its first step, naming the job "
             "`gate`"
         ),
-        # A canceled run (finding 1 of the review of .github#195).
+        # A canceled run (finding 1 of the review of .github#195), and the window between the
+        # two jobs that decision 9 keeps (finding 1 of the second review of .github#195).
         (
             "A cancel of the run while the job `gate` is queued or runs ends that job canceled, "
-            "and the job `conventions` then fails at its first step too, so a canceled run never "
-            "leaves the check skipped"
+            "and the job `conventions` then fails at its first step too, so the check "
+            "`conventions / conventions` fails"
         ),
         (
-            "a cancel that reaches the review once it runs cancels it, and no review goes on "
+            "A cancel that falls after the job `gate` passed and before GitHub queues the job "
+            "`conventions` still leaves the check skipped"
+        ),
+        (
+            "A cancel that reaches the review once it runs cancels it, and no review goes on "
             "after a cancel"
         ),
         # Two gates that end out of order (finding 2 of the review of .github#195).
@@ -925,6 +930,7 @@ def test_the_readme_says_the_gate_apart_and_where_the_check_reports_as_skipped()
         "the job summary of the job `gate` says so where the review runs",
     ):
         assert text in flat, text
+    assert "a canceled run never leaves the check skipped" not in flat
     assert "ends green with the notice" not in flat
     assert "passes with the Gate's notice" not in flat
     assert "the step after it waits" not in flat
