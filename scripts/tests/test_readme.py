@@ -13,7 +13,11 @@ protection either (.github#125).
 
 The entry of each workflow opens with one short paragraph of one form, its parts in one order:
 what it checks, with its check, the events it runs on, what the calling file hands over, its
-permissions, and the variable that switches it, or that none does (step 2.1 of .github 0.5.0)."""
+permissions, and the variable that switches it, or that none does (step 2.1 of .github 0.5.0).
+
+The section on the forms names both ways a form arrives: as the pull request of the workspace's
+adoption run, and as the pull request of a branch whose worktree `coordinate worktree add` made in
+this repository's panel (.github#175)."""
 
 import ast
 import re
@@ -168,6 +172,21 @@ def test_the_docstrings_of_two_tests_state_nothing_of_protection(name: str) -> N
     for text in PROTECTION:
         assert text not in flat, text
     assert "coordinate#9" not in flat
+
+
+def test_the_forms_arrive_by_the_adoption_run_or_by_worktree_add() -> None:
+    """The adoption run writes the forms from the release it adopts; `coordinate worktree add`
+    writes them into a worktree of this repository from the style of the root's release, where
+    they differ below their header, and that branch's pull request carries them (.github#175)."""
+    section = " ".join(README.split("\n## The forms\n", 1)[1].split("\n## ", 1)[0].split())
+    assert "and arrive in one of two ways." in section
+    assert "they arrive as that run's pull request" in section
+    assert (
+        "`coordinate worktree add` in this repository's panel writes them into the new worktree"
+        in section
+    )
+    assert "they arrive as the pull request of that worktree's branch" in section
+    assert "https://github.com/xippios/.github/pull/174" in section
 
 
 def test_ci_describes_this_repository() -> None:
