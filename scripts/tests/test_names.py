@@ -343,6 +343,80 @@ def test_names_that_cover_one_place_are_one_finding() -> None:
     assert found("sdk-quux-rates and quux-shared") == [(1, "quux-rates"), (1, "quux-shared")]
 
 
+# --- the short name (finding 2 of the review of .github#197) ------------------------------
+
+# Three more nested sources, each with a short name after its publisher that its recorded name
+# vouches for: in capitals as a word of its own, as the initials of consecutive words, and as
+# initials past a word in lower case; and one whose short name is one letter.
+SHORT_NAMED: dict[str, str | None] = {
+    "sdk-quux-zdx": answers(source_slug="quux-zdx", import_path="quux.zdx", source_name="Quux ZDX"),
+    "sdk-quux-bfr": answers(
+        source_slug="quux-bfr", import_path="quux.bfr", source_name="Quux Bulk Freight Reports"
+    ),
+    "sdk-quux-tcd": answers(
+        source_slug="quux-tcd", import_path="quux.tcd", source_name="Quux Trade of Commodity Data"
+    ),
+    "sdk-quux-k": answers(source_slug="quux-k", import_path="quux.k", source_name="Quux K Feed"),
+}
+
+
+def found_short(text: str) -> list[tuple[int, str]]:
+    named = names_of({**REPOSITORIES, **SHORT_NAMED})
+    return [(each.line, each.found) for each in names.findings_in("src/a.py", text, named, OWNER)]
+
+
+@pytest.mark.parametrize(
+    ("part", "name", "vouched"),
+    [
+        ("zdx", "Quux ZDX", True),
+        ("bfr", "Quux Bulk Freight Reports", True),
+        ("tcd", "Quux Trade of Commodity Data", True),
+        ("rates", "Quux Rates Online", False),
+        ("shared", "Shared code of the Quux sources", False),
+        ("mail", "Quuxmail", False),
+        ("api", "Zorbstat dissemination API", True),
+        ("k", "Quux K Feed", False),
+        ("qb", "Quux Bulk", False),
+    ],
+)
+def test_the_sources_name_vouches_for_a_short_name(part: str, name: str, vouched: bool) -> None:
+    """In capitals as a word of its own, or by the initials of consecutive words that start with a
+    capital, a word in lower case passed over; never a part of one or two characters."""
+    assert names.vouched(part, name) is vouched
+
+
+def test_a_vouched_short_name_is_given_by_its_source() -> None:
+    given = {name.text: name.givers for name in names_of({**REPOSITORIES, **SHORT_NAMED})}
+    assert given["zdx"] == ("the short name that sdk-quux-zdx records",)
+    assert given["bfr"] == ("the short name that sdk-quux-bfr records",)
+    assert given["tcd"] == ("the short name that sdk-quux-tcd records",)
+    assert "k" not in given
+    assert "rates" not in given
+    assert "shared" not in given
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("the ZDX rows", "ZDX"),
+        ("bfr, tcd", "bfr"),
+        ("https://api.zdx.example.org/v1", "zdx"),
+        ("TCD_API_KEY", "TCD"),
+    ],
+)
+def test_a_short_name_that_its_source_vouches_for_counts_alone(text: str, name: str) -> None:
+    assert found_short(text)[:1] == [(1, name)]
+
+
+@pytest.mark.parametrize(
+    "text", ["the rates of a series", "a shared package", "k = 1", "the zdxs", "tcd2"]
+)
+def test_a_part_that_its_source_does_not_vouch_for_is_no_name_alone(text: str) -> None:
+    """An ordinary word passes, as a part of one letter does, and a letter or a digit beside a
+    short name makes it a part of another word."""
+    assert found_short(text) == []
+
+
 # --- the check, end to end ---------------------------------------------------------------
 
 STUB = """\
@@ -746,6 +820,29 @@ def test_the_readme_gives_the_names_their_paragraph_and_the_table_its_row() -> N
         "the job log names its file, its line and the repository whose answers gave it",
     ):
         assert text in flat, text
+
+
+def test_the_readme_says_where_the_list_of_what_binds_comes_from() -> None:
+    """Finding 3 of the review of .github#197: `BINDS` is a copy, and a change of what binds in
+    either repository reaches it by a row here."""
+    changing = README.split("\n## Changing this repository\n", 1)[1]
+    flat = " ".join(changing.split())
+    assert (
+        "so nothing here decides what a repository is held to, but for the names (under "
+        "`conventions.yml` above): `BINDS` in `scripts/names.py` copies what binds sdk-core from "
+        "its ADR-0065, decision 5, and sets what binds sdk-template by the row "
+        "https://github.com/xippios/.github/issues/169, and nothing keeps it in step with either "
+        "repository. A change of what binds in sdk-core or sdk-template reaches `BINDS` by a row "
+        "in this repository and the pull request that changes the list." in flat
+    )
+    entry = README.split("\n  - **The names** (", 1)[1].split("\n- **`.github/workflows/", 1)[0]
+    flat = " ".join(entry.split())
+    assert "under the paths of `BINDS` in `scripts/names.py`, which copies sdk-core's" in flat
+    assert (
+        "the short name a source goes by, counts alone where the source's name vouches for it"
+        in flat
+    )
+    assert "so an acronym is a name and a part that is an ordinary word is none" in flat
 
 
 def test_the_script_names_no_source_and_the_readme_no_slug_of_one() -> None:
