@@ -805,38 +805,76 @@ def test_a_gate_that_fails_fails_the_check(tmp_path: Path, case: dict) -> None:
     assert (tmp_path / "summary.md").read_text() == f"{GATE_FAILED}\n"
 
 
+@pytest.mark.parametrize("cancelled", [False, True], ids=["a run", "a canceled run"])
 @pytest.mark.parametrize(
-    ("result", "run", "cancelled", "runs"),
+    ("result", "run", "runs", "in_a_canceled_run"),
     [
         ("skipped", "", False, False),
         ("success", "false", False, False),
         ("success", "", False, False),
-        ("success", "true", False, True),
-        ("failure", "", False, True),
-        ("failure", "true", False, True),
-        ("cancelled", "", False, True),
         ("success", "true", True, False),
-        ("failure", "", True, False),
+        ("failure", "", True, True),
+        ("failure", "true", True, True),
+        ("cancelled", "", True, True),
     ],
 )
-def test_the_review_runs_where_the_gate_lets_it_and_where_the_gate_failed(
-    result: str, run: str, cancelled: bool, runs: bool
+def test_the_review_runs_where_the_gate_lets_it_and_where_the_gate_did_not_pass(
+    result: str, run: str, runs: bool, in_a_canceled_run: bool, cancelled: bool
 ) -> None:
-    """A gate that the condition skipped skips the review too, as before; one that passed
-    without a review skips it; one that lets the review run, or that ended any other way than
-    passed, a timeout included, starts it; and a cancelled run starts nothing."""
-    assert review_runs(result, run, cancelled=cancelled) is runs
+    """A gate that the condition skipped skips the review too, as before, and one that passed
+    without a review skips it, in a canceled run too. One that lets the review run starts it,
+    and GitHub, which reads the condition again for a running job when the run is canceled,
+    cancels the review where it holds no more: no review goes on after a cancel. One that ended
+    in any other way than passed, a failure, a timeout or a cancel of the run while the gate
+    is queued or runs, starts the job in a canceled run too, so `conventions / conventions`
+    fails at its first step and never reads skipped (finding 1 of the review of
+    .github#195)."""
+    expected = in_a_canceled_run if cancelled else runs
+    assert review_runs(result, run, cancelled=cancelled) is expected
 
 
+def test_the_conditions_name_a_status_function_so_github_adds_none() -> None:
+    """A condition without a status function is read as `success() && (…)`, which no job and no
+    step passes in a canceled run: the job's names `cancelled()` and its first step's
+    `always()`."""
+    assert "!cancelled()" in folded_condition("conventions")
+    assert condition_of(step_block(FAIL_STEP)).startswith("always() && ")
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["a run", "a canceled run"])
 @pytest.mark.parametrize(
     ("result", "fails"), [("success", False), ("failure", True), ("cancelled", True)]
 )
-def test_the_first_step_fails_where_the_gate_did_not_pass(result: str, fails: bool) -> None:
+def test_the_first_step_fails_where_the_gate_did_not_pass(
+    result: str, fails: bool, cancelled: bool
+) -> None:
+    """In a canceled run too, since the job starts there after a gate that did not pass."""
     condition = condition_of(step_block(FAIL_STEP))
-    assert condition == "needs.gate.result != 'success'"
-    assert holds(condition, {"needs": {"gate": {"result": result}}}) is fails
+    assert condition == "always() && needs.gate.result != 'success'"
+    context = {"needs": {"gate": {"result": result}}, "cancelled()": cancelled}
+    assert holds(condition, context) is fails
     assert "RESULT: ${{ needs.gate.result }}" in step_block(FAIL_STEP)
     assert job_steps()[0][0] == FAIL_STEP
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["a run", "a canceled run"])
+def test_no_step_of_the_review_goes_on_in_a_canceled_run(cancelled: bool) -> None:
+    """Every step after the first carries no status function but the Verdict's `!cancelled()`,
+    so GitHub cancels each in a canceled run, and the Verdict posts nothing there."""
+    for name, block in job_steps()[1:]:
+        condition = str(condition_of(block))
+        if name == "Verdict":
+            assert condition.startswith("${{ !cancelled() && "), condition
+            continue
+        for status in ("always()", "cancelled()", "failure()", "success()"):
+            assert status not in condition, name
+    verdict = condition_of(step_block("Verdict")).removeprefix("${{ ").removesuffix(" }}")
+    context = {
+        "needs": {"gate": {"outputs": {"run": "true"}}},
+        "steps": {"prepare": {"outputs": {"review": "true"}}},
+        "cancelled()": cancelled,
+    }
+    assert holds(verdict, context) is not cancelled
 
 
 def test_the_readme_says_the_gate_apart_and_where_the_check_reports_as_skipped() -> None:
@@ -855,8 +893,26 @@ def test_the_readme_says_the_gate_apart_and_where_the_check_reports_as_skipped()
         ),
         "never as passed where no review ran (https://github.com/xippios/.github/issues/172)",
         (
-            "Where the job `gate` ran and did not pass, as where the Gate fails, the job "
-            "`conventions` runs and fails at its first step, naming the job `gate`"
+            "Where the job `gate` ends in any other way than passed or skipped, as where the "
+            "Gate fails, the job `conventions` runs and fails at its first step, naming the job "
+            "`gate`"
+        ),
+        # A canceled run (finding 1 of the review of .github#195).
+        (
+            "A cancel of the run while the job `gate` is queued or runs ends that job canceled, "
+            "and the job `conventions` then fails at its first step too, so a canceled run never "
+            "leaves the check skipped"
+        ),
+        (
+            "a cancel that reaches the review once it runs cancels it, and no review goes on "
+            "after a cancel"
+        ),
+        # Two gates that end out of order (finding 2 of the review of .github#195).
+        (
+            "Two events seconds apart whose gates end out of order leave the older run "
+            "reviewing: on one head it reads the pull request as it then stands, and on two "
+            "heads the newer head's check ends canceled, never passed, until its run is started "
+            "again or the next push comes"
         ),
         "the job `gate`, which the condition above admits, checks the script out",
         "narrowed to `contents: read`; it times out after 5 minutes",

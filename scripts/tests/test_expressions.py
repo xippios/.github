@@ -84,6 +84,10 @@ def test_the_evaluator_refuses_what_it_does_not_know(condition: str) -> None:
         ("vars.MODE == 'all' && !cancelled()", False, True),
         ("vars.MODE == 'all' && !cancelled()", True, False),
         ("vars.MODE != 'all' || !cancelled() && vars.UNSET == ''", False, True),
+        ("always()", True, True),
+        ("always() && vars.MODE == 'all'", False, True),
+        ("always() && vars.MODE != 'all'", True, False),
+        ("!always()", False, False),
     ],
 )
 def test_the_evaluator_reads_a_negation_and_whether_the_run_was_cancelled(
@@ -94,7 +98,10 @@ def test_the_evaluator_reads_a_negation_and_whether_the_run_was_cancelled(
     assert holds(condition, {**context(MODE="all"), "cancelled()": cancelled}) is expected
 
 
-@pytest.mark.parametrize("condition", ["cancelled", "cancelled(vars.MODE)", "!", "vars.MODE !"])
+@pytest.mark.parametrize(
+    "condition",
+    ["cancelled", "cancelled(vars.MODE)", "always", "always(vars.MODE)", "!", "vars.MODE !"],
+)
 def test_the_evaluator_refuses_a_status_function_out_of_its_form(condition: str) -> None:
     with pytest.raises(OutsideError):
         holds(condition, {**context(MODE="all"), "cancelled()": False})

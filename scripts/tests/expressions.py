@@ -1,13 +1,13 @@
 """The conditions of the workflows and the trigger files as GitHub evaluates them, in the subset
 the tests know: string literals in single quotes, the properties of the context a test gives, an
 object filter `.*.`, the functions `contains`, `startsWith`, `endsWith` and `fromJSON`, the status
-function `cancelled()`, `!`, `==` and `!=`, `&&`, `||` and parentheses. Strings compare without
-case, `&&` and `||` give one of their operands as GitHub's do, and a variable that neither the
-repository nor the organization sets reads as ''. `cancelled()` reads whether the run was
-cancelled from the context's key `cancelled()`, which a test gives where a condition calls it and
-which no property can name (step 1 of .github 0.6.0). A property that the context does not hold,
-a comparison of two values of different kinds and any form outside the subset raise
-`OutsideError` instead of being guessed."""
+functions `cancelled()` and `always()`, `!`, `==` and `!=`, `&&`, `||` and parentheses. Strings
+compare without case, `&&` and `||` give one of their operands as GitHub's do, and a variable that
+neither the repository nor the organization sets reads as ''. `cancelled()` reads whether the run
+was cancelled from the context's key `cancelled()`, which a test gives where a condition calls it
+and which no property can name, and `always()` holds in any run (step 1 of .github 0.6.0). A
+property that the context does not hold, a comparison of two values of different kinds and any
+form outside the subset raise `OutsideError` instead of being guessed."""
 
 import json
 import re
@@ -19,6 +19,8 @@ TOKEN = re.compile(
 FUNCTIONS = ("contains", "startsWith", "endsWith", "fromJSON")
 # The status functions that the evaluator knows, each read from the context's key of its call.
 STATUS = ("cancelled",)
+# The status function that holds whatever the context says.
+ALWAYS = "always"
 
 
 class OutsideError(ValueError):
@@ -155,6 +157,10 @@ class Parser:
             return word[1:-1].replace("''", "'")
         if kind != "name":
             raise OutsideError(f"unexpected {word!r}")
+        if word == ALWAYS and self.peek() == ("op", "("):
+            self.take()
+            self.take(")")
+            return True
         if word in STATUS and self.peek() == ("op", "("):
             self.take()
             self.take(")")
