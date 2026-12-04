@@ -11,8 +11,9 @@ pass the key alone, as a repository that reads no private document takes the fil
 beside it shows the line that a workspace with private documents adds, filled from its own secret
 (step 6.2 of .github 0.5.0, .github#149). The callers of today, a root's `gates.yml` and a
 source's `organization.yml`, call as before. The entries of `spelling.yml` and `adr-index.yml`
-name the trigger file of the check's own name as their caller, and a `gates.yml` or an
-`organization.yml` only for a repository that has not taken the trigger files (.github#141)."""
+name the trigger file of the check's own name as their caller, and a `gates.yml` only for a
+repository that has not taken the trigger files (.github#141), the entry of `adr-index.yml` with
+an `organization.yml` beside it, since no `organization.yml` called `spelling.yml`."""
 
 import re
 from pathlib import Path
@@ -295,11 +296,20 @@ def test_the_readme_says_that_a_trigger_file_fills_the_read_token_from_its_own_s
     assert "secrets.DOCUMENTS_READ_TOKEN" not in README
 
 
-@pytest.mark.parametrize("name", ["spelling.yml", "adr-index.yml"])
-def test_the_entry_names_the_trigger_file_as_the_caller(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "before"),
+    [
+        # No `organization.yml` called `spelling.yml`: sdk-template's called the review and
+        # `adr-index.yml` alone (finding 1 of the review of .github#193).
+        ("spelling.yml", "a `gates.yml` does"),
+        ("adr-index.yml", "a `gates.yml` or an `organization.yml` does"),
+    ],
+)
+def test_the_entry_names_the_trigger_file_as_the_caller(name: str, before: str) -> None:
     """Each sentence of the entry that names a `gates.yml` or an `organization.yml` names the
     trigger file of the check's own name before them, and them as what calls in a repository that
-    has not taken the trigger files; the old sentences are gone (.github#141)."""
+    has not taken the trigger files; the old sentences are gone (.github#141). An entry names
+    only a file that called its workflow."""
     text = entry(name)
     caller = f"trigger file `{name}`"
     assert caller in text
@@ -311,9 +321,11 @@ def test_the_entry_names_the_trigger_file_as_the_caller(name: str) -> None:
     assert named
     for sentence in named:
         assert caller in sentence, sentence
-        assert "a `gates.yml` or an `organization.yml` does" in sentence, sentence
+        assert f"as {before} in a repository" in sentence, sentence
         assert sentence.index(caller) < sentence.index("`gates.yml`"), sentence
         assert "in a repository that has not taken the trigger files" in sentence, sentence
+    if "organization.yml" not in before:
+        assert "organization.yml" not in text
     assert "The caller's `gates.yml` alone decides" not in text
     assert "A `gates.yml` calls it as a job" not in text
 
