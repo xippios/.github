@@ -20,9 +20,13 @@ so `conventions.yml` checks the repository out by its name, `xippios/.github` (g
 ## The forms
 
 The issue forms under `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md` are
-written by the coordinate workspace's adoption run from `docs/style/issues.md` and `pulls.md` of
-the coordinate-core release it adopts, from 0.6.4 on, and arrive as that run's pull request (C73,
-C74). A form has one field per section of
+written by the coordinate workspace's tool from `docs/style/issues.md` and `pulls.md` of a
+coordinate-core release, from 0.6.4 on (C73, C74), and arrive in one of two ways. The
+adoption run writes them from the release it adopts, and they arrive as that run's pull request.
+`coordinate worktree add` in this repository's panel writes them into the new worktree from the
+style of the release that the root carries, wherever a form differs from it below its header,
+and they arrive as the pull request of that worktree's branch, as the question's form did with
+https://github.com/xippios/.github/pull/174. A form has one field per section of
 its template, in the same order and with the same names. It carries its issue type and no title
 prefix, and it has no field for who filed, since the account and the `by:` label say that (C62).
 Each file's header names the release it was written from: a form changes in the core's style and
@@ -44,12 +48,14 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   and at a camelCase hump, so a possessive, a snake_case and a camelCase name are checked by their
   parts; `--check-hidden` checks `.claude` and `.github`, which codespell skips even when named;
   `--skip .git` keeps a caller that names `.` out of the repository's objects. The caller's
-  `gates.yml` alone decides what is checked: codespell runs from the runner's temporary directory,
-  so no `.codespellrc`, `setup.cfg` or `pyproject.toml` of the checkout is read, and uv runs with
-  `--no-config`. `ignore-words` defaults to `cancelled`, GitHub's spelling of a run's conclusion
-  and of `cancelled()`. A named path that does not exist fails the check, since codespell passes
-  it in silence; a path is read under the caller's checkout, so an absolute path does not exist
-  there. The job times out after 5 minutes. A root's caller:
+  trigger file `spelling.yml` alone decides what is checked, as a `gates.yml` or an
+  `organization.yml` does in a repository that has not taken the trigger files: codespell runs
+  from the runner's temporary directory, so no `.codespellrc`, `setup.cfg` or `pyproject.toml` of
+  the checkout is read, and uv runs with `--no-config`. `ignore-words` defaults to `cancelled`,
+  GitHub's spelling of a run's conclusion and of `cancelled()`. A named path that does not exist
+  fails the check, since codespell passes it in silence; a path is read under the caller's
+  checkout, so an absolute path does not exist there. The job times out after 5 minutes. The job
+  of a root's trigger file `spelling.yml`, the whole file under the wiring below:
 
   ```yaml
   spelling:
@@ -614,7 +620,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   no secret. Permissions: `contents: read`. The variable `WORKFLOW_ADR_INDEX` switches it (the
   switch, under the wiring below).
 
-  A `gates.yml` calls it as a job:
+  A repository's trigger file `adr-index.yml` calls it as the job `adr-index`, as a `gates.yml`
+  or an `organization.yml` does in a repository that has not taken the trigger files, the whole
+  file under the wiring below:
 
   ```yaml
   adr-index:
@@ -806,15 +814,24 @@ jobs:
 
 ### The switch
 
-A variable `WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow whose file
-exists (https://github.com/xippios/.github/issues/111): GitHub reads the calling repository's
-variable over the organization's, a called workflow reads its caller's, and the workflow is on
-where neither sets one. Only `off` switches it off, compared without case, and any other value
-leaves it on. `spelling.yml` and `adr-index.yml` carry their switch in their job's condition,
-`vars.WORKFLOW_SPELLING != 'off'` and `vars.WORKFLOW_ADR_INDEX != 'off'`, so on `off` no runner
-starts and the check reports as skipped and passing. The review carries its switch
-`WORKFLOW_CONVENTIONS` in the trigger file `conventions.yml` above, so on `off` neither of its
-jobs calls a workflow and `conventions / conventions` reports nothing.
+A variable `WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow that carries a
+switch (https://github.com/xippios/.github/issues/111, as the human amended it on 2026-11-22):
+GitHub reads the calling repository's variable over the organization's, a called workflow reads
+its caller's, and the workflow is on where neither sets one. Only `off` switches it off, compared without case,
+and any other value leaves it on. Of the workflows of this repository, four carry a switch and two
+never do.
+
+- **A switch**: `spelling.yml` and `adr-index.yml` carry theirs in their job's condition,
+  `vars.WORKFLOW_SPELLING != 'off'` and `vars.WORKFLOW_ADR_INDEX != 'off'`, so on `off` no runner
+  starts and the check reports as skipped and passing. The review's two, `conventions.yml` and
+  `conventions-range.yml`, carry its switch `WORKFLOW_CONVENTIONS` in the trigger file
+  `conventions.yml` above, in the condition of each of its two jobs, so on `off` neither is called
+  and `conventions / conventions` reports nothing.
+- **No switch**: `site-tests.yml` and `ci.yml` carry no switch and get none, since they prove a
+  change before it merges. Neither file reads a variable, so no value of a repository or of the
+  organization skips them. Such a workflow goes by a pull request that removes its file. `ci.yml`
+  calls `spelling.yml`, and `ci` fails where this repository's switch skips that job (the entry
+  of `ci.yml`, above).
 
 ## Running the checks locally
 
