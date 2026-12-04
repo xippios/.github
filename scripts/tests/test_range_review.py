@@ -67,9 +67,10 @@ LABELS = ["sdk-usda-psd: docs/conventions.md", "sdk-core: docs/conventions.md"]
 # sentences of the first message that name the pull request's own commits where the default
 # branch holds part of the range, HELD_MESSAGE, HELD_MANY_MESSAGE and HELD_ALL_MESSAGE; the
 # first messages themselves stay word for word. It changed the tools too: the description of
-# `reason` says the case of item 5.
+# `reason` says the case of item 5. Step 2 of .github 0.6.0 changed the instructions again: item
+# 5 states when a finding of the run before that blocked stops blocking (.github#105).
 PULL_REQUEST_TEXTS = {
-    "INSTRUCTIONS": "e6f9e839c2222e31e460dbf23615931f7da61a1f7c75f5c919413b390f1cc8f4",
+    "INSTRUCTIONS": "a2ae7ba07da06626f2e3324bdff054b6b20df505ba2349edecdf5a4fdaae1d00",
     "FIRST_MESSAGE": "638c83c4687ee9d60c56f5c9895836dd0b4cd3141ee8f18194b01caaa5d193ca",
     "RELEASE_MESSAGE": "c8891680e57375b08676e8d571571bb18e6c8eb2d3651bf286246a241e996d27",
     "UNTAGGED_MESSAGE": "445e8c847bc8b9a748f643fd36aa5b306330b8b2a7332fa5640ef754e757c6ed",
@@ -96,11 +97,13 @@ RANGE_TEXTS = {
 RANGE_TOOLS_DIGEST = "e65caa81cf33b51b0f7147ea74670ec6500d93cfc86a73aa3ce5382ad0e615ad"
 # The texts of a run that builds on a judged commit (step 4 of .github 0.5.0), as fix round 1 of
 # #142 settled them: BUILT_INSTRUCTIONS, BUILT_EARLIER_MESSAGE and RANGE_BUILT_INSTRUCTIONS changed.
+# Step 2 of .github 0.6.0 changed RANGE_BUILT_INSTRUCTIONS again: it states when a finding of the
+# run built on that blocked stops blocking (.github#105).
 BUILT_TEXTS = {
     "BUILT_INSTRUCTIONS": "de0280fe73e0172df9dd32c9890253dfa9de9df6bb60eff193b4125d944e5ac4",
     "BUILT_MESSAGE": "ea3abc826cc8d96ad90eb3ea4f9aa4613226361027aee1e628dac4773729def7",
     "BUILT_EARLIER_MESSAGE": "f07b3e555cd84192376acc02788f258dee319756f4c984cf635c2db84b1845ba",
-    "RANGE_BUILT_INSTRUCTIONS": "6513a71bc5ef233a4f8c1cd002261cc66d4bcbf9a65348002919d2806395f8a4",
+    "RANGE_BUILT_INSTRUCTIONS": "ec54b1eae2543f986b214dbfaaaca445aab1c9a60301c0f7efd4b8ef42b65c2e",
     "RANGE_BUILT_MESSAGE": "3879bea11166716899a4dffb117e41f75c4fdc0b5fd806fbbe415a92cab0fa15",
     "RANGE_BUILT_EARLIER_MESSAGE": (
         "dfde0c07347fbd1358cc3d9cc8d8b821b023366a1ee3e591f127b4166dece32c"
@@ -226,6 +229,7 @@ def test_prepare_writes_the_material_of_a_range_without_a_pull_request(
         "diff.patch",
         "documents",
         "documents.json",
+        "lines.json",
         "log.txt",
         "meta.json",
     ]

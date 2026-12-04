@@ -1957,6 +1957,7 @@ def test_prepare_writes_the_review_material(
         "diff.patch",
         "documents",
         "documents.json",
+        "lines.json",
         "log.txt",
         "meta.json",
         "pr.json",
@@ -3045,7 +3046,8 @@ def test_dry_run_prepares_and_reviews(
     assert out[-4].startswith("conventions: verdict=not ready findings=2 blocking=1 turns=2 ")
     assert (
         out[-3]
-        == "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: Key [redacted] here."
+        == "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: Key [redacted] here. "
+        "The judged range changed its line."
     )
     # The sentence it quotes, under it, as the comment shows it (step 6 of .github 0.5.0).
     assert out[-2] == f"   > {CORE_RULE}"
@@ -3636,16 +3638,33 @@ def test_a_first_run_takes_no_state_of_earlier_findings(
     assert result["earlier"] is None
 
 
-def test_a_new_finding_says_whether_its_file_changed_since_the_head_judged_before(
+def with_lines(
+    workspace: Path,
+    files: dict[str, list[list[int]]],
+    tree: list[str] | None = ("src/pkg/mod.py", "docs/conventions.md"),
+) -> None:
+    """``lines.json`` as prepare writes it (step 2 of .github 0.6.0): the lines of the head that
+    the judged range changed, file by file, and the head's files, or ``None`` where that tree
+    could not be read."""
+    data = {"head": HEAD, "files": files, "tree": None if tree is None else list(tree)}
+    (workspace / ".review" / "lines.json").write_text(json.dumps(data))
+
+
+def test_a_new_finding_is_marked_by_the_lines_that_the_judged_range_changed(
     workspace: Path, tmp_path: Path, api
 ) -> None:
+    """Not by its file since the head judged before (step 2 of .github 0.6.0): src/pkg/mod.py has
+    two lines at the head, of which the range changed the second."""
     (workspace / "docs").mkdir()
     (workspace / "docs" / "conventions.md").write_text("# conventions\n")
     findings = [
-        finding(file="src/pkg/mod.py", line=1),
-        finding(file="./src/pkg/mod.py", line=None),
+        finding(file="src/pkg/mod.py", line=2),
+        finding(file="./src/pkg/mod.py", line=1),
+        finding(file="src/pkg/mod.py", line=None),
+        # A line past the file's end is no line: the file is marked.
+        finding(file="src/pkg/mod.py", line=9),
         finding(file="docs/conventions.md", line=1),
-        # Deleted since the head judged before.
+        # Removed by the range.
         finding(file="src/pkg/gone.py", line=None),
         # The pull request as a whole names no file.
         finding(file="", line=None, document=""),
@@ -3655,24 +3674,62 @@ def test_a_new_finding_says_whether_its_file_changed_since_the_head_judged_befor
         finding(file=".review/log.txt", line=1),
     ]
     with_earlier(workspace, [], changed=["src/pkg/gone.py", "src/pkg/mod.py"])
+    with_lines(workspace, {"src/pkg/mod.py": [[2, 2]], "src/pkg/gone.py": []})
     api(message([verdict("ready", findings)]))
     _code, result = run_review(workspace, tmp_path)
-    marks = [f.get("since") for f in result["findings"]]
-    assert marks == ["changed", "changed", "unchanged", "changed", None, None, None]
+    marks = [f.get("mark") for f in result["findings"]]
+    assert marks == [
+        "line changed",
+        "line unchanged",
+        "file changed",
+        "file changed",
+        "file unchanged",
+        "file changed",
+        None,
+        None,
+        None,
+    ]
     assert [f["file"] for f in result["findings"]] == [f["file"] for f in findings]
+    assert not any("since" in f for f in result["findings"])
 
-    with_earlier(workspace, [], changed=None)
+
+def test_a_first_run_marks_its_findings_too(workspace: Path, tmp_path: Path, api) -> None:
+    """A run judges a range and knows its lines with no run before: the first is marked too."""
+    with_lines(workspace, {"src/pkg/mod.py": [[1, 1]]})
+    findings = [finding(line=1), finding(line=2), finding(file="", line=None)]
     api(message([verdict("ready", findings)]))
     _code, result = run_review(workspace, tmp_path)
-    marks = [f.get("since") for f in result["findings"]]
-    assert marks == ["not compared"] * 3 + [None] * 4
+    assert result["earlier"] is None
+    assert [f.get("mark") for f in result["findings"]] == ["line changed", "line unchanged", None]
 
 
-def test_a_first_run_marks_no_finding(workspace: Path, tmp_path: Path, api) -> None:
+def test_material_without_lines_marks_no_finding(workspace: Path, tmp_path: Path, api) -> None:
+    """Where prepare wrote no lines.json, nothing tells what the range changed: no mark."""
     api(message([verdict("ready", [finding(line=1), finding(file="", line=None)])]))
     _code, result = run_review(workspace, tmp_path)
     assert result["findings"] == [finding(line=1), finding(file="", line=None)]
-    assert result["earlier"] is None
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"head": "d" * 40, "files": {}, "tree": []},
+        {"head": HEAD, "files": [], "tree": []},
+        {"head": HEAD, "files": {"a.py": [[1]]}, "tree": []},
+        {"head": HEAD, "files": {"a.py": [["1", "2"]]}, "tree": []},
+        {"head": HEAD, "files": {}, "tree": "a.py"},
+        {"head": HEAD, "files": {}},
+    ],
+    ids=["another head", "a list", "a run of one", "a run of text", "a tree of text", "no tree"],
+)
+def test_lines_that_do_not_read_are_no_material(
+    workspace: Path, tmp_path: Path, api, data: dict
+) -> None:
+    (workspace / ".review" / "lines.json").write_text(json.dumps(data))
+    api(message([verdict("ready", [])]))
+    code, result = run_review(workspace, tmp_path)
+    assert code == 2
+    assert ".review/lines.json is unreadable" in result["summary"]
 
 
 def test_a_finding_names_a_line_only_where_its_file_has_it_at_the_head(
@@ -3726,10 +3783,19 @@ def test_what_became_of_a_finding_reads_as_the_comment_has_it(entry: dict, words
 
 
 def test_the_marks_read_as_the_comment_has_them() -> None:
+    """None says the head judged before: the mark is by the judged range (step 2 of .github
+    0.6.0), and an unread tree is named as that of the head, or of the commit on a range
+    (.github#106)."""
     assert fr.MARKS == {
-        "unchanged": "Its file is unchanged since the head judged before.",
-        "changed": "Its file changed since the head judged before.",
-        "not compared": "Its file was not compared: the head judged before could not be read.",
+        "line changed": "The judged range changed its line.",
+        "line unchanged": "The judged range changed its file but not its line.",
+        "file changed": "The judged range changed its file.",
+        "file unchanged": "The judged range left its file as it was.",
+        "not compared": "Its file was not compared: the tree of the head could not be read.",
+    }
+    assert fr.RANGE_MARKS == {
+        **fr.MARKS,
+        "not compared": "Its file was not compared: the tree of the commit could not be read.",
     }
 
 
@@ -3790,7 +3856,7 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
         out[-5],
         (
             "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, "
-            "still. Its file changed since the head judged before."
+            "still. The judged range changed its line."
         ),
         f"   > {CORE_RULE}",
         f"The run before judged {earlier} and gave 1 finding:",
@@ -3936,15 +4002,19 @@ def test_a_head_whose_tree_the_checkout_does_not_give_is_not_compared(
     ) in actions["summary"].read_text()
 
 
-def test_without_the_heads_tree_every_file_a_finding_names_is_not_compared(
+def test_without_the_heads_tree_a_file_the_range_did_not_change_is_not_compared(
     workspace: Path, tmp_path: Path, api
 ) -> None:
+    """.github#106: the tree that could not be read is the head's, and the mark says so; a file
+    that the range changed is still marked by its lines."""
     findings = [
         finding(file="src/pkg/mod.py", line=1),
+        finding(file="docs/conventions.md", line=None),
         finding(file="src/pkg/gone.py", line=None),
         finding(file="", line=None, document=""),
     ]
-    with_earlier(workspace, [], changed=None, head_files=None)
+    with_lines(workspace, {"src/pkg/mod.py": [[1, 1]]}, tree=None)
     api(message([verdict("ready", findings)]))
     _code, result = run_review(workspace, tmp_path)
-    assert [f.get("since") for f in result["findings"]] == ["not compared"] * 2 + [None]
+    marks = [f.get("mark") for f in result["findings"]]
+    assert marks == ["line changed", "not compared", "not compared", None]
