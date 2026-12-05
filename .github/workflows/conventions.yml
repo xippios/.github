@@ -153,3 +153,35 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I "$GITHUB_WORKSPACE/.sdk-gates/scripts/conventions.py" verdict
+
+  names:
+    name: names
+    if: >-
+      github.event_name == 'pull_request'
+      && contains(fromJSON('["opened", "synchronize", "reopened", "edited"]'), github.event.action)
+      && contains(fromJSON('["xippios/sdk-core", "xippios/sdk-template"]'), github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the script for the names from xippios/.github
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: xippios/.github
+          ref: ${{ job.workflow_sha }}
+          path: .sdk-gates
+          persist-credentials: false
+
+      - name: Check out the pull request head for the names
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 -I "$GITHUB_WORKSPACE/.sdk-gates/scripts/names.py" check --workspace "$GITHUB_WORKSPACE/head"

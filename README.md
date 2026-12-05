@@ -68,7 +68,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   codespell's inline `codespell:ignore` comment.
 - **`.github/workflows/conventions.yml`**, the conventions review, judges a pull request
   against its repository's own documents, check `conventions / conventions`, after its gate
-  tells whether the review runs, check `conventions / gate`. It runs on a pull
+  tells whether the review runs, check `conventions / gate`. In sdk-core and sdk-template it
+  also refuses a real source's name in what binds, check `conventions / names` (the names,
+  below). It runs on a pull
   request's opening, push, reopening and edit, and on no other event of its caller (the events,
   below). The calling file hands over the secrets `ANTHROPIC_API_KEY` and
   `DOCUMENTS_READ_TOKEN`, both optional, by name, and no input. Permissions: `contents: read`,
@@ -451,6 +453,47 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     paths, counts, the verdict and redacted error text, never a file's content, a tool
     result, the prompt or an upstream's message, and `conventions.py verdict` redacts
     anything that looks like a key or a GitHub token from the summary and the comment.
+  - **The names** (https://github.com/xippios/.github/issues/169): the job `names` refuses the
+    name of a real source in what binds sdk-core and sdk-template, check `conventions / names`,
+    on every pull request of the two and of no other caller, whatever the mode, the title and
+    the label, with no model call and no key. Its own condition takes the four types of a pull
+    request's event in those two repositories alone, so in any other caller the check reports
+    as skipped and no runner starts. It narrows the workflow token to `contents: read`, checks
+    the script out into `.sdk-gates` at `job.workflow_sha` and then the pull request's head into
+    `head`, both without a credential, runs `scripts/names.py check` on the runner's
+    `python3 -I`, and times out after 5 minutes. The names come from each source repository's
+    recorded template answers, `.copier-answers.yml` at the head of its default branch, read for
+    every repository of the organization in one query of GitHub's GraphQL API with the
+    workflow's token, which reads the public ones: the slug, the import path, the source's name
+    and the publisher, the first part of a nested import path. A part of a nested import path
+    after its publisher, the short name a source goes by, counts alone where the source's name
+    vouches for it: the name writes it in capitals as a word of its own, or its letters are the
+    initials of consecutive words of the name that start with a capital, a word in lower case
+    among them passed over, so an acronym is a name and a part that is an ordinary word is none.
+    No list of names is written anywhere, so a new source is held from its first render, and a
+    read that fails or finds no source fails the check. What binds is every file that git
+    tracks at the head under the paths of `BINDS` in `scripts/names.py`, which copies sdk-core's
+    ADR-0065, decision 5: in sdk-core the package, its tests and its scripts, `README.md`,
+    `CLAUDE.md`, `docs/conventions.md`, the review checklist, the definition of done and
+    `docs/handover.md`; in sdk-template the rendered commands, the scaffolds of the same paths
+    under `template/` with the rules and the layout that `CLAUDE.md.jinja` loads, and the
+    proofs, `scripts/prove.sh`. The decision records under
+    `docs/adr/` and their index, the dated reports under `docs/reports/` and the changelogs,
+    `CHANGELOG.md` and `changelog/`, tell history and are left alone wherever they stand, and
+    the whole URL of the organization's issue, pull request, record or report is taken out
+    before the names are matched, as core's own test of what core names takes it out. A name
+    is matched without case, its parts joined by one hyphen, underscore, dot or slash or by
+    white space, so a slug stands for its import path, its tool prefix and its words in prose.
+    Three rules keep out what is no name. A name of one or two characters counts only after
+    `sdk-`, or after `xippios` and a hyphen, a dot or a slash, since as a word it is a variable
+    or a letter. Answers give names only where their repository is named `sdk-` and the slug
+    they record, as a source's and a publisher's shared package's are, so a host that takes the
+    template's general shape and records a slug of its own gives none. A letter or a digit
+    beside a name makes it a part of another word or of an unrelated identifier, and any other
+    character joins it to a longer word in which it counts, as in a host's name, a URL, a
+    repository's name, a tool's name or a variable. Each name found fails the check, and the
+    job log names its file, its line and the repository whose answers gave it, with an error
+    annotation on the line; the job summary counts the names, the files read and the sources.
 - **`.github/workflows/conventions-range.yml`**, the conventions review of a range of commits,
   judges the commits since the last release once a merge completes a package, check
   `range / range`, after its gate tells whether a merge does, check `range / gate`. It runs on
@@ -731,6 +774,7 @@ review's gate decides in its own condition, under `conventions.yml` above, and t
 | `spelling.yml` | `spelling` | `spelling / spelling` |
 | `conventions.yml` | `conventions` | `conventions / conventions` |
 | `conventions.yml` | `conventions` | `conventions / gate` |
+| `conventions.yml` | `conventions` | `conventions / names` |
 | `conventions-range.yml` | `range` | `range / range` |
 | `conventions-range.yml` | `range` | `range / gate` |
 | `adr-index.yml` | `adr-index` | `adr-index / adr-index` |
@@ -939,4 +983,8 @@ A change here is a branch and a pull request, which `ci` checks (the checks, abo
 request that changes `conventions.py` is checked by `ci` and the dry run above; the review no
 longer runs on this repository's own pull requests (C58). The documents the review judges by
 are each repository's own, listed in its README's `## Documents` (C80), so nothing here decides
-what a repository is held to.
+what a repository is held to, but for the names (under `conventions.yml` above): `BINDS` in
+`scripts/names.py` copies what binds sdk-core from its ADR-0065, decision 5, and sets what binds
+sdk-template by the row https://github.com/xippios/.github/issues/169, and nothing keeps it in step
+with either repository. A change of what binds in sdk-core or sdk-template reaches `BINDS` by a
+row in this repository and the pull request that changes the list.

@@ -710,11 +710,13 @@ def gate_result(code: int) -> str:
 def test_the_gate_is_a_job_of_its_own_and_the_check_keeps_its_name() -> None:
     """The job `gate` decides and the job `conventions` reviews, as `conventions-range.yml` keeps
     its gate and its run apart: the review's check is still `conventions / conventions`, and the
-    gate's is `conventions / gate`."""
+    gate's is `conventions / gate`. The job `names` stands beside them, `conventions / names`
+    (step 8 of .github 0.6.0, `test_names.py`)."""
     jobs = WORKFLOW.split("\njobs:\n", 1)[1]
     assert re.findall(r"^  ([a-z-]+):\n    name: ([a-z-]+)$", jobs, re.M) == [
         ("gate", "gate"),
         ("conventions", "conventions"),
+        ("names", "names"),
     ]
     gate_job, review_job = job("gate"), job("conventions")
     assert "\n    needs: gate\n" in review_job
@@ -958,7 +960,8 @@ def test_the_review_and_the_verdict_wait_for_the_documents() -> None:
     for name in ("Review", "Verdict"):
         assert "steps.prepare.outputs.review == 'true'" in step_block(name)
     assert "--docs" not in WORKFLOW
-    assert "sdk-core" not in WORKFLOW
+    # The review names no repository; the job `names` alone names the two it reads (step 8).
+    assert "sdk-core" not in job("gate") + job("conventions")
     assert "fetch-depth: 0" in step_block("Check out the pull request head with full history")
 
 
@@ -1126,7 +1129,16 @@ def test_the_readme_describes_the_review_by_mode() -> None:
     assert "passes every pull request with a notice" not in flat
     assert "the Gate's notice" in flat
     assert "read without case" in flat
-    assert "sdk-core" not in section
+    # The review names no repository; the job `names` alone names the two that it reads, in its
+    # sentence of the first paragraph and in its own paragraph (step 8 of .github 0.6.0).
+    before, after = flat.split(" - **The names** (", 1)
+    after = after.split(" - **`.github/workflows/", 1)[1]
+    names_sentence = (
+        "In sdk-core and sdk-template it also refuses a real source's name in what binds, check "
+        "`conventions / names` (the names, below)."
+    )
+    assert names_sentence in before
+    assert "sdk-core" not in before.replace(names_sentence, "") + after
     assert "`--docs`" not in README
     # The events the job `gate` runs on, the job `conventions` after it (step 1 of .github
     # 0.6.0), and that a caller on more events changes nothing for it.
