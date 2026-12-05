@@ -406,6 +406,33 @@ def test_a_first_release_whose_milestone_cannot_be_read_judges_its_own_diff(
     assert "the package's earlier commits were not read" in fr.first_message(material)["content"]
 
 
+def test_a_later_push_of_an_unread_package_still_says_its_earlier_commits_were_not_read(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """The milestone cannot be read on either run (fix round 2 of #200): the second run builds on
+    the first, and its comment still says that the package's earlier commits were not read, so
+    no comment reads as if the whole package was judged."""
+    ws, shas = make_first_release(tmp_path, rounds=2)
+    why = "reading the merged pull requests of the milestone failed: HTTP 502"
+    range_ = {"release": True, "since": shas["m2"], "tag": None, "built": None, "unread": False}
+    first = comment_of({**range_, "package_unread": why}, head=shas["rel1"])
+    assert "the package's earlier commits were not read" in first
+    gh(answers(view=pull_request([pr_comment(first)]), milestone_pulls=None))
+    assert prepare(ws, shas["m2"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert meta["built"]["commit"] == shas["rel1"]
+    assert (meta["since"], meta["package_unread"]) == (shas["rel1"], why)
+    assert [line for line in summary_of(actions) if "earlier commits are not read" in line]
+    second_range = {key: meta[key] for key in ("release", "since", "tag", "built")}
+    second = comment_of({**second_range, "package_unread": why, "unread": False})
+    assert (
+        f"Judged: the commits from {URL}{shas['rel1']} to the head, since no release tag is "
+        "reachable from the base and the package could not be read: the package's earlier "
+        "commits were not read, against 2 documents"
+    ) in second
+    assert f"Built on: this pull request's run before, which judged {URL}{shas['rel1']}" in second
+
+
 def test_the_comment_of_a_package_names_where_it_starts_and_carries_it() -> None:
     range_ = {"release": True, "since": "a" * 40, "tag": None, "built": None, "unread": False}
     body = comment_of({**range_, "package": {"commit": "a" * 40, "pr": 11}})
@@ -554,6 +581,8 @@ def test_the_readme_says_what_a_first_release_and_a_package_without_a_tag_judge(
             "earlier commits were not read"
         ),
         "builds on its own run before alone, and only on one that judged its whole package",
+        # Fix round 2 of #200: a later run of an unread package.
+        "A later run that builds on such a run still says so in its job summary and its comment",
         # Finding 4 of the review of #200: what the script holds of a large range.
         (
             "No code checks that the judge read every file of the range: a review that reaches "
