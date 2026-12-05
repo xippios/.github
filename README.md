@@ -388,7 +388,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     the opener's decisions on this pull request, so a ready run's findings stay in the comment.
     The pull request's own run before keeps its states where it is another run, on the very
     head, off the line or below the commit built on: both runs' findings get their states, each
-    finding once, and the comment lists each run's findings under the commit it judged. What a
+    finding once, and the comment lists each run's findings under the commit it judged, but
+    where that run answered the very commit built on, its findings alone (the log and the runs
+    kept, below). What a
     run builds on decides the range it judges, never whether an earlier finding gets its state.
     A first release builds on its own run before alone, and only on one that judged its whole
     package too, from the first commit or from the package's first parent, whose hidden line says
@@ -459,6 +461,34 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     of every form before the record reads as before for the run of a push, and the run of an edit
     after it judges as a push does; one whose hidden line does not read gives no verdict on the
     head.
+  - **The log and the runs kept** (https://github.com/xippios/.github/issues/167,
+    https://github.com/xippios/.github/issues/145, https://github.com/xippios/.github/issues/132):
+    where the script refuses a `submit_verdict`, it writes one line to the job log,
+    `conventions: turn <n> submit_verdict refused by the check of <check>; the judge is asked to
+    call it again`, which names the check by its kind alone: the form, the states of the run
+    before, the description alone or the quote. The line holds no text of a finding, a quote or a
+    document, since the log of a caller is public, and the judge gets its whole answer as before.
+    The comment's hidden line records the commit of the run on a range whose findings the run gave
+    their states, itself or through the pull request's own runs before (`answered`). Where a later
+    run builds on that very commit again, as after a rebase of the head, the pull request's own run
+    before is handed over alone: it gave each finding of that range's run its state already and
+    carried the open ones in its own words, so each is stated once, and the job summary says so.
+    The hidden line also names the run that wrote it by its link,
+    `https://github.com/<owner>/<repo>/actions/runs/<id>/attempts/<n>`, from `GITHUB_RUN_ID` and
+    `GITHUB_RUN_ATTEMPT`, which every step of a run has, so no input is added. The Verdict step
+    reads the comment it edits and keeps its runs: the new comment lists, after the run before,
+    every earlier run whose comment it replaces, oldest first, a line each with the commit it
+    judged, its verdict, its counts and the link of its run, whose job summary holds that run's
+    whole comment, as the comment's edit history on GitHub does; the hidden line carries the list,
+    so the next run keeps it too. A second run on a range's commit keeps the first alike. A reader
+    opens a finding of any earlier run by its run's link, numbered as that comment numbered it,
+    for as long as GitHub keeps the run, and in the edit history for as long as the comment stands.
+    GitHub takes a comment of at most 65,536 characters: the comment keeps the newest runs within
+    60,000 bytes and leaves the oldest out, counted on a line, and the job summary of the first run
+    it still lists lists the runs before that one. A comment of every form before this step reads
+    as before: its run is kept with no link, and its record, `from_first` and its findings read as
+    the steps before read them. A dry run prints the runs that the comment would keep, from
+    `--earlier` or the check's last comment on an open pull request.
   - **The quote** (https://github.com/xippios/.github/issues/116): a finding blocks only where
     it quotes the sentence of the document that the change breaks. Each finding carries that
     sentence word for word in `quote`, and a blocking finding needs it. The script checks it
@@ -1151,7 +1181,7 @@ file that an earlier dry run wrote with `--out`, which names the pull request an
 that run judged, and stands for the check's comment, so a dry run judges as a later run before
 any comment carries the hidden line. It refuses, before any clone, the file of a run that
 returned no verdict and that of another pull request. It prints the states, the marks and the tests as the comment shows them, after the
-findings. `--edited body` or `--edited title`, or both, plays an edit of the pull request that
+findings, and then the runs that the comment would keep (the log and the runs kept, above). `--edited body` or `--edited title`, or both, plays an edit of the pull request that
 changed them, which the run of that edit judges as it would (an edit, under `conventions.yml`
 above): with `--earlier` on the head that the pull request now has, an edit of the description
 judges the description alone in one short call, and an edit of the title alone of a release pull
