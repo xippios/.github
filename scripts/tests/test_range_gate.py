@@ -1086,6 +1086,12 @@ def test_the_highest_release_tag_is_compared_first_and_one_reachable_decides(
     ]
 
 
+def test_a_tag_on_the_commit_itself_is_reachable_without_a_comparison(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, tags=[ok([tag("v0.4.0", SHA)])], **LEFT_OPEN)
+    not_judged(gate)
+    assert "compare" not in gate.kinds()
+
+
 def test_tags_of_another_form_count_for_nothing(tmp_path: Path) -> None:
     gate = run_gate(tmp_path, tags=[ok([tag("release-1"), tag("0.4.0")])], **LEFT_OPEN)
     judged(gate, alone="true")

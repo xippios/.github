@@ -32,12 +32,14 @@ from test_built_on import (
     commit,
     git,
     judged,
+    make_line,
     merge,
     meta_of,
     pr_comment,
     prepare,
     pull_request,
     range_prepare,
+    run_url,
     summary_of,
 )
 from test_range_review import finding
@@ -546,6 +548,15 @@ def test_the_comment_of_a_pull_request_says_its_whole_change_was_judged() -> Non
         assert "the whole range" not in body
 
 
+def test_a_release_from_a_tag_still_says_the_whole_range_was_judged() -> None:
+    range_ = {"release": True, "since": "a" * 40, "tag": "v0.1.0", "built": None}
+    body = comment_of({**range_, "unread": False})
+    assert (
+        "Built on: nothing. No run before judged a commit of this range, so the whole range was "
+        "judged."
+    ) in body
+
+
 # --- the comment of the form before this step ----------------------------------------------------
 
 
@@ -557,6 +568,32 @@ def test_a_comment_of_the_form_before_this_step_still_reads() -> None:
     assert run is not None
     assert (run.head, run.ready, run.from_first) == ("b" * 40, False, False)
     assert run.findings == [fr.finding_fields(blocking)]
+
+
+def test_a_range_still_builds_on_a_comment_of_the_form_before_this_step(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """A run on a range from a tag builds on a commit whose run's comment is of the form before
+    this step, as it did before."""
+    ws, shas = make_line(tmp_path)
+    old = (
+        f"{MARKER}\n**Approved.** No findings at {URL}{shas['m2']}.\n\n"
+        f"Judged: the commits from `v0.1.0` to this commit, before their release, against 2 "
+        "documents of `README.md` on `main`.\n\n"
+        "Built on: nothing. No run before judged a commit of this range, so the whole range was "
+        "judged.\n\n"
+        f'<!-- conventions-run: {{"head":"{shas["m2"]}","findings":[]}} -->\n'
+    )
+    given = judged(shas["m2"], 12, "ready", [])
+    given["pr_comments"] = {"12": [[stub_gh.comment(102, old)]]}
+    gh(answers(given))
+    assert range_prepare(ws, shas["m3"]) == 0
+    assert meta_of(ws)["built"] == {
+        "commit": shas["m2"],
+        "ready": True,
+        "run": run_url(5),
+        "by": "range",
+    }
 
 
 # --- the README --------------------------------------------------------------------------------
