@@ -216,8 +216,16 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     setting. A pull request from a fork or of Dependabot gets no secret, and the Gate below
     ends it before any read.
   - **The range**: on a release pull request the review judges everything from the last release
-    tag (`v*`) reachable from the base to the head, since the pull request's own diff is the
-    CHANGELOG and the bump. Without a tag it is a first release, and the review judges the
+    tag to the head, since the pull request's own diff is the CHANGELOG and the bump. The last
+    release tag is the highest release tag, `v` and a release version, below the version that
+    the release ships where the run knows it, that is an ancestor of the head, as coordinate's
+    review of a release pull request finds it, and no longer the nearest tag by the count of
+    commits that `git describe` named (https://github.com/xippios/.github/issues/133). The two
+    part where the branch of an older line, with its patch's tag, is merged into the default
+    branch: the nearest tag is then the patch's, and the highest the release's. A tag of the
+    release itself, pushed before its merge, is not where its range starts. Where the run knows
+    no version, as where neither the title nor the head's `pyproject.toml` names one, every
+    release tag counts. Without a tag it is a first release, and the review judges the
     commits of its package: from the first parent of the earliest merge of a pull request of the
     release pull request's milestone on the head's first-parent line to the head, so the code of
     the package is read once before it releases, in a new repository and in a repository with
@@ -446,7 +454,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     left to `meta.json`, and where the default branch holds every commit of the range, the
     first message says so. The judge's instructions hold both rules. The script holds the first
     where a finding that quotes a sentence names a line, by the fixed test (below), and a finding
-    names no commit, so the second is the judge's alone.
+    names no commit, so the second is the judge's alone. The rule reaches the default branch
+    alone, by the answer on https://github.com/xippios/.github/issues/191: against a release
+    branch, as a patch release is, a commit that the release branch already holds still counts
+    as the pull request's own, and a finding on it still blocks. No run on a push judges a
+    release branch, so the review of the patch release is the first run that reads those
+    commits, and under the rule no run would ever block one of them
+    (https://github.com/xippios/.github/issues/155).
   - **The line** (https://github.com/xippios/.github/issues/85): a finding names a line only
     where its file has that line at the head, counted as `read_file` counts lines; where it
     has not, as in a file the head lacks or one the tools refuse, the finding keeps its file
@@ -622,10 +636,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     Where no release tag is reachable from the commit, a merge that leaves a step open is
     judged too, on its own change, and the sentence says so
     (https://github.com/xippios/.github/issues/166). To know it, the gate reads the tags of the
-    repository and compares them with the commit, the highest first, as `git describe` of the job
-    `range` finds the last release tag: a tag whose name starts with `v`, on the commit or one that
-    GitHub's comparison finds the commit ahead of, is reachable, and the first such tag ends the
-    reads. A tag on a branch that the default branch never merged is not reachable, and so is a
+    repository and compares them with the commit, the highest first, by the rule and the function
+    by which the job `range` and the review of a release pull request find the last release tag
+    (https://github.com/xippios/.github/issues/133): a release tag, `v` and a release version, on
+    the commit or one that GitHub's comparison finds the commit ahead of, is reachable, and the
+    first such tag ends the reads. A tag of another form, a pre-release's among them, is no
+    release tag. A push names no release version, so every release tag counts. A tag on a
+    branch that the default branch never merged is not reachable, and so is a
     tag of a comparison that GitHub answers with a 404, as for a tag on another history: the
     gate goes on to the next tag. The gate reads the tags where a step is left open and on every
     commit whose range it lets be judged, for its output `alone`, and on no other.
@@ -652,7 +669,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     (`v*`) reachable from the commit of the event, with the judge, the effort, the turn cap and
     the documents of the review of a release pull request, read as that review reads them: the
     README's `## Documents` on the default branch, another repository's document at the release
-    that the commit's requirement admits, and the read token for a private caller alone. It
+    that the commit's requirement admits, and the read token for a private caller alone. That
+    tag is the highest release tag that is an ancestor of the commit, by the rule of a release
+    pull request's range (above) with no version, since a range names none. It
     judges no pull request: its material holds no description and no checks and names no
     release version, and the judge is told so, and that the release's own changes, the
     version's bump, the changelog's section and the tag, come with the release pull request, so
@@ -739,7 +758,10 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     place in the order of one of its commits never blocks; only a dispatch on another branch
     judges commits that the default branch does not hold yet. The judge's instructions hold
     both rules. The script holds the first where a finding that quotes a sentence names a line,
-    by the fixed test (above), and the second is the judge's alone.
+    by the fixed test (above), and the second is the judge's alone. The rule reaches the default
+    branch alone (https://github.com/xippios/.github/issues/191): in a range dispatched on a
+    release branch, a finding on a commit that the release branch holds and the default branch
+    does not still blocks.
   - **The key**: where `ANTHROPIC_API_KEY` is empty, the step `Key`, `conventions.py range-key`,
     fails the job with the Gate's sentence before the commit is checked out. The keys of
     several lines, the failover, the redaction, the public log and the line of an API error,
