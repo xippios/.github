@@ -165,6 +165,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import posixpath
@@ -260,7 +261,7 @@ DOCUMENTS_DIR = "documents"
 DOCUMENTS_FILE = "documents.json"
 LOG_FORMAT = "commit %H%nAuthor: %an <%ae>%nDate:   %aI%n%n%B"
 PR_FIELDS = "title,body,author,comments,files"
-FACT_FIELDS = "baseRefOid,headRefOid,title,labels"
+FACT_FIELDS = "baseRefOid,headRefOid,title,labels,state"
 CHECK_FIELDS = "name,state,bucket,workflow,description,startedAt,completedAt,link"
 CHECKS_FALLBACK = '{"error": "gh pr checks failed; the ci result is unknown"}\n'
 SUBPROCESS_TIMEOUT = 600
@@ -374,6 +375,11 @@ STANDS = "stands"
 DESCRIPTION = "description"
 KEPT = "kept"
 DESCRIPTION_STATES = (*STATES, KEPT)
+# What a run of a pull request judged, which the comment's hidden line records (fix round 1 of
+# #204): the base's commit, whether it was a release and the version it ships, and digests of the
+# title and the description. An edit's run compares it with the pull request as it stands now.
+RECORD = "judged"
+DIGEST = re.compile(r"[0-9a-f]{64}")
 # The check's comment (docs/style/reviews.md#conventions-check), as the Verdict step finds the
 # comment it edits: the workflow token's, which gh names `github-actions`, opening with the
 # marker of the style.
@@ -1288,10 +1294,10 @@ def _git_to_file(workspace: Path, target: Path, *args: str) -> None:
         raise PrepareError(f"git {args[0]} failed: {detail}")
 
 
-def pull_request_facts(repo: str, pr: int) -> tuple[str, str, str, list[str]]:
+def pull_request_facts(repo: str, pr: int) -> tuple[str, str, str, list[str], bool]:
     """The base and head commits of the pull request as GitHub reports them now, and more.
 
-    The title and the names of the labels come with them.
+    The title, the names of the labels and whether it is merged come with them.
     """
     out = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", FACT_FIELDS])
     try:
@@ -1302,6 +1308,7 @@ def pull_request_facts(repo: str, pr: int) -> tuple[str, str, str, list[str]]:
             str(data["headRefOid"]),
             str(data.get("title") or ""),
             labels,
+            data.get("state") == "MERGED",
         )
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError("gh pr view returned no base and head") from exc
@@ -1373,6 +1380,28 @@ def head_requirements(workspace: Path, head: str) -> list[str]:
         for item in items
         if isinstance(item, str)
     ]
+
+
+def _pr_body(raw: bytes) -> str:
+    """The description in ``gh pr view``'s JSON; empty when it names none."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return ""
+    body = data.get("body") if isinstance(data, dict) else None
+    return body if isinstance(body, str) else ""
+
+
+def shipped_version(title: str, workspace: Path, head: str) -> tuple[str | None, str]:
+    """The version a release pull request ships, and where it was read.
+
+    Its title, else the head's ``pyproject.toml`` (step 5 of .github 0.6.0): the one reading of
+    the review of a push and of an edit's (fix round 1 of #204).
+    """
+    version, source = release_version(title), "the title"
+    if version is None or not VERSION.fullmatch(version):
+        version, source = head_version(workspace, head), "the head's pyproject.toml"
+    return version, source
 
 
 def _pr_title(raw: bytes) -> str:
@@ -1958,6 +1987,62 @@ def write_documents(
 # --- the run before (.github#95) ---------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Judged:
+    """What a run of a pull request judged, as its comment's hidden line records it.
+
+    The base's commit, whether it was a release and the version it ships, and the digests of the
+    title and of the description (fix round 1 of #204).
+    """
+
+    base: str
+    release: bool
+    version: str | None
+    title: str
+    description: str
+
+    def as_dict(self) -> dict[str, object]:
+        """The record as the hidden line and ``meta.json`` carry it."""
+        return {
+            "base": self.base,
+            "release": self.release,
+            "version": self.version,
+            "title": self.title,
+            "description": self.description,
+        }
+
+
+def digest(text: str) -> str:
+    """The SHA-256 of ``text``, which a comment records in place of the text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def judged_now(base: str, release: bool, version: str | None, title: str, body: str) -> Judged:
+    """What a run of the pull request as it stands now judges."""
+    return Judged(base, release, version, digest(title), digest(body))
+
+
+def judged_of(value: object) -> Judged | None:
+    """The record of ``value``, a hidden line's or ``meta.json``'s; None where it does not read."""
+    if not isinstance(value, dict):
+        return None
+    base, release, version = value.get("base"), value.get("release"), value.get("version")
+    title, description = value.get("title"), value.get("description")
+    readable = (
+        isinstance(base, str)
+        and SHA.fullmatch(base) is not None
+        and isinstance(release, bool)
+        and (version is None or (isinstance(version, str) and VERSION.fullmatch(version)))
+        and isinstance(title, str)
+        and DIGEST.fullmatch(title) is not None
+        and isinstance(description, str)
+        and DIGEST.fullmatch(description) is not None
+    )
+    if not readable:
+        return None
+    return Judged(base, release, version, title, description)
+
+
 @dataclass
 class EarlierRun:
     """The run before, as the check's comment carries it: the head it judged, its findings.
@@ -1977,6 +2062,9 @@ class EarlierRun:
     # package's first parent (step 4 of .github 0.6.0): only such a run is built on by a later
     # run of a first release.
     from_first: bool = False
+    # What that run judged, where its hidden line records it (fix round 1 of #204); None for a
+    # line of the form before, after which an edit's run judges as a push does.
+    judged: Judged | None = None
 
 
 def finding_problem(finding: object) -> str | None:
@@ -2079,6 +2167,7 @@ def run_state(body: str) -> EarlierRun | None:
         [dict(finding) for finding in findings],
         ready=run_ready(body, findings),
         from_first=run.get(FROM_FIRST) is True,
+        judged=judged_of(run.get(RECORD)),
     )
 
 
@@ -2466,14 +2555,14 @@ def write_earlier(
 class Edit:
     """What an edit of the pull request changed, as its event says (step 6 of .github 0.6.0).
 
-    ``changed`` names what of ``EDITS`` it changed, in their order; ``title_before`` is the title
-    before it, where it changed the title and the event gives the title before, else None;
-    ``labeled`` says whether the pull request carries the label ``release``, which no edit changes.
+    ``changed`` names what of ``EDITS`` it changed, in their order, which the job summary names.
+    What the run judges is decided by what the run before judged (``edit_case``), since the event
+    names its own edit alone (fix round 1 of #204). ``played`` is a dry run's: what of the title
+    and the description its ``--edited`` names as changed since the run before.
     """
 
     changed: tuple[str, ...]
-    title_before: str | None = None
-    labeled: bool = False
+    played: tuple[str, ...] = ()
 
 
 def event_payload(path: str | None) -> dict[str, object]:
@@ -2494,19 +2583,7 @@ def edit_of(event: Mapping[str, object]) -> Edit | None:
         return None
     changes = event.get("changes")
     changes = changes if isinstance(changes, dict) else {}
-    title = changes.get("title")
-    before = title.get("from") if isinstance(title, dict) else None
-    labels = pull.get("labels")
-    names = [
-        label.get("name")
-        for label in (labels if isinstance(labels, list) else [])
-        if isinstance(label, dict)
-    ]
-    return Edit(
-        tuple(name for name in EDITS if name in changes),
-        before if isinstance(before, str) else None,
-        is_release_label([name for name in names if isinstance(name, str)]),
-    )
+    return Edit(tuple(name for name in EDITS if name in changes))
 
 
 def edited_words(changed: Sequence[str]) -> str:
@@ -2519,48 +2596,78 @@ def edited_words(changed: Sequence[str]) -> str:
 
 
 def edit_case(
-    edit: Edit, run: EarlierRun | None, head: str, release: bool, title: str
-) -> tuple[str | None, str]:
-    """How the run that ``edit`` starts judges, and the job summary's line that says so.
+    edit: Edit, run: EarlierRun | None, head: str, now: Judged
+) -> tuple[str | None, tuple[str, ...], str]:
+    """How the run that ``edit`` starts judges, what differs, and the job summary's line.
 
-    ``run`` is the run before, as the check's comment gives it. Where it gave a verdict on
-    ``head`` and the base did not change: ``STANDS`` where the title alone changed on a release
-    pull request before and after, or nothing the review reads changed, and ``DESCRIPTION``
-    otherwise. None, as the run of a push judges, where the base changed, no comment gives a
-    verdict on the head, or the title makes or unmakes a release pull request or changes the
-    version of the release, which sets where its range starts (step 5 of .github 0.6.0). A title
-    before that the event does not give is read as one of the same kind and version.
+    ``run`` is the run before, as the check's comment gives it, and ``now`` the pull request as it
+    stands. What the run judges follows from what that run judged, never from the event alone,
+    since a newer edit cancels the run of the edit before it (fix round 1 of #204). As the run of
+    a push judges, None: where no comment gives a verdict on ``head``, its hidden line records
+    nothing of what it judged, as one of the form before, or the base, the kind of pull request
+    or the version of the release is not the one it judged, the version setting where the range
+    starts (step 5 of .github 0.6.0). ``STANDS`` where its description is the one judged, on a
+    release pull request whatever its title, or on another where its title is the one judged too.
+    ``DESCRIPTION`` otherwise: what differs, the title or the description, is judged.
     """
     edited = edited_words(edit.changed)
     push = f"conventions: {edited}, which the review judges as a push does: "
-    if "base" in edit.changed:
-        return None, push + "the base changed"
     if run is None or run.head != head or run.ready is None:
-        return None, push + "no comment of the check gives a verdict on this head"
-    before = edit.title_before
-    if before is not None and (edit.labeled or is_release_title(before)) != release:
-        return None, push + "the title makes or unmakes a release pull request"
-    if release and before is not None and release_version(before) != release_version(title):
-        return None, push + (
-            "the title changes the version of the release, which sets where its range starts"
+        return None, (), push + "no comment of the check gives a verdict on this head"
+    before = run.judged
+    if before is None:
+        return None, (), push + "the comment of the run before records nothing of what it judged"
+    if "base" in edit.changed or before.base != now.base:
+        return None, (), push + "the base is not the one that the run before judged"
+    if before.release != now.release:
+        return (
+            None,
+            (),
+            push
+            + (
+                "the pull request is a release where the run before judged none, or none where it "
+                "judged one"
+            ),
         )
+    if before.version != now.version:
+        return (
+            None,
+            (),
+            push
+            + (
+                "the version of the release is not the one that the run before judged, and it sets "
+                "where the range starts"
+            ),
+        )
+    pairs = (("title", before.title, now.title), ("body", before.description, now.description))
+    differs = tuple(name for name, then, current in pairs if then != current)
     verdict = "ready" if run.ready else "not ready"
-    if "body" not in edit.changed and (release or not edit.changed):
-        kind = ", on a release pull request before and after" if release else ""
-        return STANDS, (
-            f"conventions: {edited} at the head that the run before judged{kind}: no review, and "
-            f"that run's verdict, {verdict}, stands"
+    if "body" not in differs and (now.release or not differs):
+        return (
+            STANDS,
+            differs,
+            (
+                f"conventions: {edited} at the head that the run before judged, with the base, the "
+                f"kind and the description that it judged: no review, and that run's verdict, "
+                f"{verdict}, stands"
+            ),
         )
-    return DESCRIPTION, (
-        f"conventions: {edited} at the head that the run before judged: the review judges the "
-        "description alone, and the findings of that run that the edit did not touch stand as it "
-        "gave them"
+    what = " and ".join(EDIT_NAMES[name] for name in differs)
+    return (
+        DESCRIPTION,
+        differs,
+        (
+            f"conventions: {edited} at the head that the run before judged, with the base and the "
+            f"kind that it judged: the review judges the description alone, since {what} is not "
+            "what that run judged, and the findings of that run that the edit did not touch stand "
+            "as it gave them"
+        ),
     )
 
 
 def prepare_edit(
     case: str,
-    edit: Edit,
+    differs: tuple[str, ...],
     run: EarlierRun,
     meta: dict[str, object],
     workspace: Path,
@@ -2575,7 +2682,7 @@ def prepare_edit(
     the documents and the findings of ``run``, each to get its state, and no diff, no log, no
     lines and no checks; it returns the count of the documents.
     """
-    meta = {**meta, EDIT: {"case": case, "changed": list(edit.changed), FROM_FIRST: run.from_first}}
+    meta = {**meta, EDIT: {"case": case, "changed": list(differs), FROM_FIRST: run.from_first}}
     review, repo, head = workspace / REVIEW_DIR, str(meta["repo"]), str(meta["head"])
     if case == STANDS:
         meta[EDIT]["verdict"] = "ready" if run.ready else "not ready"
@@ -2604,22 +2711,47 @@ def prepare(
     summary: str | None = None,
     earlier: EarlierRun | None = None,
     edit: Edit | None = None,
+    merged: bool = False,
 ) -> int:
     """Write the review material to ``workspace/.review``; PrepareError when it cannot.
 
     Returns how many documents the README links; the step output ``review`` says whether
     there is anything to judge. ``edit`` is what the edit that started the run changed, where an
     edit started it: its run may let the verdict stand or judge the description alone
-    (``prepare_edit``, step 6 of .github 0.6.0).
+    (``prepare_edit``, step 6 of .github 0.6.0). ``meta.json`` records what the run judges
+    (``Judged``), which its comment's hidden line carries. ``merged``, a dry run's, reads no run
+    before from the comments, the last of which may be the range's (fix round 1 of #204).
     """
     review = _fresh_review(workspace)
     since: str | None = base
     tag, root, package, package_unread = None, None, None, None
     pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
+    title = _pr_title(pr_json)
+    # The version it ships, read by one function for the run of a push and of an edit (fix round
+    # 1 of #204), which the tag below reads too.
+    version, source = shipped_version(title, workspace, head) if release else (None, "")
+    now = judged_now(base, release, version, title, _pr_body(pr_json))
+    if merged and earlier is None:
+        _notice(
+            "conventions: the pull request is merged, and the check's last comment on it may be "
+            "the range's, so the dry run reads no run before from its comments (.github#140)",
+            summary,
+        )
+    # The comments that the run before is read from: none of the check's on a merged pull request.
+    runs_json = _without_comments(pr_json) if merged and earlier is None else pr_json
     if edit is not None:
-        run = earlier if earlier is not None else _own_run(pr_json)
-        title = _pr_title(pr_json)
-        case, why = edit_case(edit, run, head, release, title)
+        run = earlier if earlier is not None else _own_run(runs_json)
+        if run is not None and edit.played:
+            # A dry run plays an edit of what --edited names on the pull request as it stands.
+            played = Judged(
+                now.base,
+                now.release,
+                now.version,
+                "" if "title" in edit.played else now.title,
+                "" if "body" in edit.played else now.description,
+            )
+            run = replace(run, judged=played)
+        case, differs, why = edit_case(edit, run, head, now)
         _notice(why, summary)
         if case is not None and run is not None:
             coordinates = {
@@ -2631,23 +2763,20 @@ def prepare(
                 "release": release,
                 "since": base,
                 "tag": None,
-                "version": release_version(title) if release else None,
+                "version": version,
                 "built": None,
                 "unread": None,
                 "own": None,
+                RECORD: now.as_dict(),
             }
-            return prepare_edit(case, edit, run, coordinates, workspace, pr_json, summary)
-    version, source = None, ""
+            return prepare_edit(case, differs, run, coordinates, workspace, pr_json, summary)
     if release:
-        # The version it ships, before the tag: the last release tag is the highest below it
-        # that is an ancestor of the head, as coordinate's review finds it (step 5 of .github
-        # 0.6.0, .github#133). Without a release version there is no ceiling, and a tag on a
-        # commit that the pull request adds, pushed before its merge, would be its start: the
-        # tag is then the highest that is an ancestor of the base, the line it merges into, as
-        # it was read before this step (fix round 2 of #203).
-        version, source = release_version(_pr_title(pr_json)), "the title"
-        if version is None or not VERSION.fullmatch(version):
-            version, source = head_version(workspace, head), "the head's pyproject.toml"
+        # The version it ships, before the tag, read above: the last release tag is the highest
+        # below it that is an ancestor of the head, as coordinate's review finds it (step 5 of
+        # .github 0.6.0, .github#133). Without a release version there is no ceiling, and a tag
+        # on a commit that the pull request adds, pushed before its merge, would be its start:
+        # the tag is then the highest that is an ancestor of the base, the line it merges into,
+        # as it was read before this step (fix round 2 of #203).
         line = head if release_ceiling(version) is not None else base
         tag = last_release_tag(workspace, line, version)
         if tag is not None:
@@ -2664,7 +2793,7 @@ def prepare(
     links = _links_documents(workspace, main, repo)
     built, unread, own = None, None, None
     if links:
-        own = earlier if earlier is not None else _own_run(pr_json)
+        own = earlier if earlier is not None else _own_run(runs_json)
         if whole_package:
             built = first_release_built(workspace, head, own)
         else:
@@ -2750,6 +2879,7 @@ def prepare(
         "built": built.meta() if built is not None else None,
         "unread": unread,
         "own": own_commits(workspace, main, base, since, head),
+        RECORD: now.as_dict(),
     }
     (review / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     for name in sorted(p.name for p in review.iterdir()):
@@ -2760,7 +2890,7 @@ def prepare(
         _notice(UNREAD.format(why=unread) if unread else NONE_JUDGED, summary)
         # Read before the Verdict step rewrites the check's comment (.github#95); nothing
         # to judge needs no run before. ``earlier`` is a dry run's --earlier.
-        write_earlier(workspace, repo, review, pr_json, head, summary, earlier)
+        write_earlier(workspace, repo, review, runs_json, head, summary, earlier)
     elif count and built is not None:
         # What the run builds on decides its range, never whether an earlier finding gets its
         # state (fix round 1 of #142): the findings of the run built on get theirs whatever its
@@ -2770,9 +2900,35 @@ def prepare(
         if own is not None and built.by != BY_PULL:
             runs.append(own)
         if runs:
-            write_earlier(workspace, repo, review, pr_json, head, summary, runs=runs)
+            write_earlier(workspace, repo, review, runs_json, head, summary, runs=runs)
     _output("review", "true" if count else "false")
     return count
+
+
+def _without_comments(pr_json: bytes) -> bytes:
+    """``gh pr view``'s JSON with no comment of the check, which the run before is read from.
+
+    A dry run of a merged pull request reads no run before, since the check's last comment on it
+    may be the range's, as the Gate skips the pull request (fix round 1 of #204). The opener's
+    decisions stay.
+    """
+    try:
+        data = json.loads(pr_json)
+    except ValueError:
+        return pr_json
+    comments = data.get("comments") if isinstance(data, dict) else None
+    if not isinstance(comments, list):
+        return pr_json
+    kept = [
+        comment
+        for comment in comments
+        if not (
+            isinstance(comment, dict)
+            and isinstance(comment.get("body"), str)
+            and comment["body"].startswith(CHECK_MARKERS)
+        )
+    ]
+    return json.dumps({**data, "comments": kept}).encode("utf-8")
 
 
 def _links_documents(workspace: Path, main: str, repo: str) -> bool:
@@ -3938,6 +4094,8 @@ class Outcome:
     repo: str | None = None
     pr: int | None = None
     head: str | None = None
+    # What the review judged, which the comment's hidden line records (fix round 1 of #204).
+    judged: dict[str, object] | None = None
 
     @property
     def blocking(self) -> int:
@@ -4011,6 +4169,7 @@ class Outcome:
             "repo": self.repo,
             "pr": self.pr,
             "head": self.head,
+            **({RECORD: self.judged} if self.judged is not None else {}),
             "summary": self.summary_line(),
         }
 
@@ -4085,6 +4244,9 @@ class Material:
     # after it (step 6 of .github 0.6.0): its case, what it changed and whether the run before
     # judged a first release's whole package; None on any other review.
     edit: dict[str, object] | None = None
+    # What the review judges, which its comment's hidden line records (fix round 1 of #204); None
+    # on a range and for a meta.json of the form before.
+    judged: Judged | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -4107,6 +4269,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         version, own, root = meta.get("version"), meta.get("own"), meta.get("root")
         package, package_unread = meta.get("package"), meta.get("package_unread")
         edit = meta.get(EDIT)
+        judged = judged_of(meta.get(RECORD))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
     if edit is not None and not (
@@ -4172,6 +4335,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         root=root,
         package=package,
         package_unread=package_unread,
+        judged=judged,
         edit=None
         if edit is None
         else {
@@ -4989,6 +5153,7 @@ def review(
             EDIT: dict(material.edit),
         }
     outcome.repo, outcome.pr, outcome.head = material.repo, material.pr, material.head
+    outcome.judged = material.judged.as_dict() if material.judged is not None else None
     if material.is_range:
         # The Verdict step tells a range's comment by its kind; no pull request was judged.
         outcome.range = {
@@ -5834,7 +5999,11 @@ def marked(finding: Mapping[str, object], whole: str = "the pull request") -> st
 
 
 def run_line(
-    head: str, findings: Sequence[Mapping[str, object]], *, from_first: bool = False
+    head: str,
+    findings: Sequence[Mapping[str, object]],
+    *,
+    from_first: bool = False,
+    judged: Judged | None = None,
 ) -> str:
     """The comment's hidden last line: this run's head and findings, which ``run_state`` reads.
 
@@ -5842,11 +6011,14 @@ def run_line(
     A finding carries its quote where it has one (step 6 of .github 0.5.0), and one without a
     quote is written as before that step, with its five keys alone. A run that judged every
     commit from the first one says so (``FROM_FIRST``, step 4 of .github 0.6.0); any other run's
-    line is written as before that step.
+    line is written as before that step. A run of a pull request records what it judged
+    (``judged``, fix round 1 of #204), which an edit's run compares with the pull request now.
     """
     run: dict[str, object] = {"head": head, "findings": [finding_fields(f) for f in findings]}
     if from_first:
         run[FROM_FIRST] = True
+    if judged is not None:
+        run[RECORD] = judged.as_dict()
     text = json.dumps(run, ensure_ascii=True, separators=(",", ":"))
     text = text.replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<!-- conventions-run: {text} -->"
@@ -6044,7 +6216,8 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
         edit is not None and edit.get(FROM_FIRST) is True
     )
     from_first = whole == "the pull request" and whole_package
-    lines += ["", run_line(head, findings, from_first=from_first)]
+    record = judged_of(result.get(RECORD)) if whole == "the pull request" else None
+    lines += ["", run_line(head, findings, from_first=from_first, judged=record)]
     return redact("\n".join(lines) + "\n"), ready
 
 
@@ -6291,18 +6464,21 @@ def _write_out(path: Path | None, outcome: Outcome) -> None:
         path.write_text(json.dumps(outcome.as_json(), indent=2) + "\n", encoding="utf-8")
 
 
-def _facts(args: argparse.Namespace) -> tuple[str, str, bool]:
-    """The base, the head and whether the pull request is a release's, from the flags or gh."""
+def _facts(args: argparse.Namespace) -> tuple[str, str, bool, bool]:
+    """The base, the head, whether the pull request is a release's and whether it is merged.
+
+    From the flags, or from gh, which alone tells a merged pull request (a dry run's).
+    """
     base, head = args.base_sha, args.head_sha
-    release = bool(getattr(args, "release", False))
+    release, merged = bool(getattr(args, "release", False)), False
     if base is None or head is None:
         if args.workdir is None:
             raise PrepareError("--base-sha and --head-sha are needed without --workdir")
-        base, head, title, labels = pull_request_facts(args.repo, args.pr)
+        base, head, title, labels, merged = pull_request_facts(args.repo, args.pr)
         release = release or is_release_label(labels) or is_release_title(title)
     if not (SHA.fullmatch(base) and SHA.fullmatch(head)):
         raise PrepareError("base and head must be full commit SHAs")
-    return base, head, release
+    return base, head, release, merged
 
 
 def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
@@ -6315,7 +6491,7 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
         if getattr(args, "earlier", None)
         else None
     )
-    base, head, release = _facts(args)
+    base, head, release, merged = _facts(args)
     if args.workdir is None:
         workspace = args.workspace
     else:
@@ -6325,7 +6501,8 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
     # the edit that --edited plays (step 6 of .github 0.6.0).
     if args.command == "dry-run":
         played = getattr(args, "edited", None)
-        edit = Edit(tuple(name for name in EDITS if name in played)) if played else None
+        names = tuple(name for name in EDITS if name in (played or ()))
+        edit = Edit(names, played=names) if played else None
     else:
         edit = edit_of(event_payload(os.environ.get(EVENT_PATH_ENV)))
     count = prepare(
@@ -6339,6 +6516,7 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
         summary=summary,
         earlier=earlier,
         edit=edit,
+        merged=merged,
     )
     return workspace, count
 
