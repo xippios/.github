@@ -903,6 +903,30 @@ def test_any_other_event_is_judged_as_before(tmp_path: Path, gh, actions, edited
     assert not [line for line in summary_of(actions) if "an edit" in line]
 
 
+def test_the_event_of_an_edit_reads_as_github_writes_it() -> None:
+    """The keys of the event `pull_request` of the type `edited` as GitHub's schema names them,
+    the base's `ref` and `sha` among them: the event names what the edit changed, and the event
+    of any other type no edit (the review's probe of #204)."""
+    payload = {
+        "action": "edited",
+        "number": 7,
+        "changes": {
+            "title": {"from": "0.1.9 Release"},
+            "body": {"from": "Before."},
+            "base": {"ref": {"from": "release-0.1"}, "sha": {"from": "a" * 40}},
+        },
+        "pull_request": {
+            "title": "0.2.0 Release",
+            "body": "Now.",
+            "merged": False,
+            "labels": [{"id": 1, "name": "Release", "color": "ffffff"}],
+        },
+    }
+    assert fr.edit_of(payload).changed == ("title", "body", "base")
+    assert fr.edit_of({**payload, "changes": {}}).changed == ()
+    assert fr.edit_of({**payload, "action": "synchronize"}) is None
+
+
 def test_kept_is_no_state_of_a_review_that_judges_the_range(
     tmp_path: Path, gh, actions, api
 ) -> None:
