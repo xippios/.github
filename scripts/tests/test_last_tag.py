@@ -202,6 +202,28 @@ def test_a_tag_of_the_release_pushed_before_its_merge_is_not_where_its_range_sta
     assert "+THREE = 3" in (ws / ".review" / "diff.patch").read_text()
 
 
+def test_a_release_of_no_known_version_takes_no_tag_on_its_own_head(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """Finding 1 of the review of #203, on its probe's history: a release pull request by its
+    label alone, whose title names no version and whose head has no `pyproject.toml`, with v0.2.0
+    on its head. Its last release is never a tag on its own head, so its range starts at v0.1.0,
+    the highest release tag that the head is ahead of, and holds the steps, where it was empty.
+    The job `range` still reads a tag on its own commit, where it ends with nothing to judge."""
+    ws, shas = make_release(tmp_path)
+    git(ws, "tag", "v0.2.0", shas["head"])
+    gh(answers(view=pull_request([], title="Ship the package")))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["tag"], meta["since"], meta["version"]) == ("v0.1.0", shas["first"], None)
+    diff = (ws / ".review" / "diff.patch").read_text()
+    for text in ("+ONE = 1", "+TWO = 2", "+THREE = 3", "+- Round 1."):
+        assert text in diff, text
+    assert "feat: step-1" in (ws / ".review" / "log.txt").read_text()
+    assert fr.last_release_tag(ws, shas["head"]) == "v0.2.0"
+    assert fr.last_release_tag(ws, shas["head"], on_commit=False) == "v0.1.0"
+
+
 # --- one function for the gate and the checkout (.github#133) ------------------------------------
 
 
@@ -291,9 +313,16 @@ def test_the_readme_says_the_last_tag_and_the_rule_on_a_release_branch() -> None
             "of a release pull request find the last release tag"
         ),
         "A tag of another form, a pre-release's among them, is no release tag.",
+        # Fix round 1 of #203: the job `range`'s entry by the step's rule, no `v*` gloss, and a
+        # release pull request's last release never on its own head.
         (
-            "That tag is the highest release tag that is an ancestor of the commit, by the rule "
-            "of a release pull request's range (above) with no version, since a range names none."
+            "That tag is the highest release tag, `v` and a release version, on the commit or an "
+            "ancestor of it, by the rule of a release pull request's range (above), and every "
+            "release tag counts, since a push or a dispatch names no version."
+        ),
+        (
+            "A release pull request's last release is never a tag on its own head, whether the "
+            "run knows its version or not"
         ),
         # .github#155: the rule on a release branch.
         (
@@ -312,3 +341,4 @@ def test_the_readme_says_the_last_tag_and_the_rule_on_a_release_branch() -> None
         assert text in readme, text
     assert "as `git describe` of the job `range` finds the last release tag" not in readme
     assert "reachable from the base to the head" not in readme
+    assert "(`v*`)" not in readme
