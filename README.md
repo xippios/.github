@@ -225,7 +225,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     branch: the nearest tag is then the patch's, and the highest the release's. A tag of the
     release itself, pushed before its merge, is not where its range starts. Where the run knows
     no version, as where neither the title nor the head's `pyproject.toml` names one, every
-    release tag counts. Without a tag it is a first release, and the review judges the
+    release tag counts. A release pull request's last release is never a tag on its own head,
+    whether the run knows its version or not: it is judged from the highest release tag that
+    the head is ahead of. Without a tag it is a first release, and the review judges the
     commits of its package: from the first parent of the earliest merge of a pull request of the
     release pull request's milestone on the head's first-parent line to the head, so the code of
     the package is read once before it releases, in a new repository and in a repository with
@@ -666,12 +668,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     its message, and `run` is never `true` then.
   - **The range** (`conventions.py range-prepare`): the job `range` needs the job `gate` and
     runs where the gate wrote `run` as `true`. It judges the commits since the last release tag
-    (`v*`) reachable from the commit of the event, with the judge, the effort, the turn cap and
+    reachable from the commit of the event, with the judge, the effort, the turn cap and
     the documents of the review of a release pull request, read as that review reads them: the
     README's `## Documents` on the default branch, another repository's document at the release
     that the commit's requirement admits, and the read token for a private caller alone. That
-    tag is the highest release tag that is an ancestor of the commit, by the rule of a release
-    pull request's range (above) with no version, since a range names none. It
+    tag is the highest release tag, `v` and a release version, on the commit or an ancestor of
+    it, by the rule of a release pull request's range (above), and every release tag counts,
+    since a push or a dispatch names no version. It
     judges no pull request: its material holds no description and no checks and names no
     release version, and the judge is told so, and that the release's own changes, the
     version's bump, the changelog's section and the tag, come with the release pull request, so
