@@ -86,6 +86,12 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   as one that does not block, but one that carries a finding of the run before that blocked
   keeps blocking (``carriers``). The quote of every finding is checked by that rule
   (``quote_standing``), and the comment shows one only where it stands (``shown_quote``).
+  Before those rules, the fixed test sets whether a finding that quotes a sentence blocks
+  (``tested``, step 3 of .github 0.6.0, .github#192): the judge answers whether the quote
+  stands whole with its subject, whether the judged range wrote what breaks the rule and
+  whether the sentence names the case, and the finding blocks where all three hold and only
+  there, the second answered by ``lines.json`` where the finding names a line
+  (``written_by_lines``); the comment shows the answers (``quote_test_line``).
   The verdict is ``ready`` exactly where no finding blocks then
   (``accept``). An API error is named by its class, the type its body gives where that is a
   code (``error_named``, .github#163), and the request's id alone (``api_error``, .github#121).
@@ -118,7 +124,8 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   prints the summary line and the findings, for a terminal. A pull request labeled
   ``release`` or titled as a release is judged on its release's range, as in the workflow.
   ``--earlier`` takes the verdict file of an earlier dry run, which names the head it judged,
-  as the run before, and the dry run prints the states and the marks as the comment does.
+  as the run before, and the dry run prints the states, the marks and the tests as the comment
+  does.
   ``--commit`` in place of ``--pr`` clones the repository at that commit and judges its range
   as the job ``range`` does, with ``range-prepare``. Both read the runs before with gh's
   login and print which judged commit they build on, or that they build on none.
@@ -312,6 +319,35 @@ UNQUOTED_LINES = {
         "not found in the document it names."
     ),
 }
+# The fixed test on a quoted sentence (step 3 of .github 0.6.0, .github#192): a finding that quotes
+# a sentence answers three questions in `quote_test`, whether the quote stands whole with its
+# subject, whether the judged range wrote what breaks the rule, and whether the sentence names the
+# case, and the script sets `blocking` from them, where all three hold and only there. Where the
+# finding names a line, the lines of `lines.json` answer the second, as `lines_written`, and decide
+# it. Neither is the mark of step 2, which says what the range changed and decides nothing.
+QUOTE_TEST = "quote_test"
+TEST_ANSWERS = ("whole", "written", "named")
+LINES_WRITTEN = "lines_written"
+# The lines of the whole judged range in `lines.json`, from where the range of the pull request or
+# the release starts to the head, beside those after the commit that a run builds on: they answer
+# `written` of a finding that the run carries (fix round 1 of #199). Left out where the run builds
+# on none, whose lines are the whole range's.
+WHOLE_RANGE = "whole_range"
+# Which lines answered `written` on a run that builds on an earlier one, recorded beside
+# `lines_written` and named by the comment's line under the quote (fix round 2 of #199): those
+# after the commit built on for a new finding, those of the whole range for a carrier.
+LINES_FROM = "lines_from"
+AFTER_BUILT = "after the commit built on"
+WHOLE_LINES = "whole range"
+LINES_NAMED = {
+    AFTER_BUILT: "the lines after the commit built on",
+    WHOLE_LINES: "the lines of the whole range, the part judged before included",
+}
+# The comment's line of the test, under the quote of a finding that quotes a sentence.
+TEST_LINE = (
+    "Test of the quote: whole with its subject, {whole}. Written by the judged range, {written}. "
+    "Names the case, {named}."
+)
 # What became of a finding of the run before (.github#95): the head no longer holds what it
 # names, a decision of the opener answers it, or it stands.
 STATES = ("fixed", "decided", "open")
@@ -472,6 +508,21 @@ at most {max_turns} turns, one turn being one response of yours.
    a decision of the opener that places it in a later package or patch does not stop it from
    blocking. A departure from a recommendation, or a document the change leaves stale, is a
    finding that does not block. Name the document and the section the change goes against.
+   For each finding that quotes a sentence, answer in `quote_test` three questions, which set
+   whether it blocks: `whole`, whether `quote` stands whole with the subject that limits the
+   sentence, not cut from the words that narrow it to some cases; `written`, whether the range
+   itself wrote what breaks the rule, as this item says it does; and `named`, whether the
+   sentence names the case in its own words, rather than leaving it open to one reading among
+   others. The script sets `blocking` from them: the finding blocks where all three hold and
+   only there, whatever `blocking` you gave. Where the finding names a line of a file, the
+   lines that the range added or changed answer `written`, and they decide it: name the line
+   where the rule is broken, and for a red `ci` the line that makes it fail where you find it.
+   For a finding that carries one of the run before as `open`, `written` answers for the whole
+   judged range of the pull request or the release, the part that the run before judged
+   included, and the lines of that whole range decide it: a line that the release changed
+   anywhere in its range counts. So a finding that blocked on the run before does not stop
+   blocking by this answer alone. The comment shows the three answers under the quote, so
+   answer a like case alike on every pull request.
 3. Judge the description (`body` in `{review}/pr.json`) by what the documents ask of a
    pull request, where they ask anything: its sections, its decisions, its proof. Read the
    `ci` result from `{review}/checks.json`; a `ci` still pending, or a file that reports
@@ -500,7 +551,8 @@ at most {max_turns} turns, one turn being one response of yours.
    section it goes against (empty when none), its file (empty when it concerns the pull
    request as a whole), its line (null when there is none), whether it blocks, its text in
    one or two sentences, and in `quote` the sentence of that document it breaks, empty where
-   it quotes none; and `earlier` where the first message names a run before.
+   it quotes none, with the three answers of item 2 in `quote_test`, null where it quotes none;
+   and `earlier` where the first message names a run before.
    Call it in your last turn and nothing after it: the verdict is your only output.
 """
 
@@ -556,7 +608,12 @@ commits after that commit to the head, and `{review}/diff.patch` and `{review}/l
 them alone. Read the files around a change where you need their context, but a finding concerns
 what the range changed, or a document it leaves stale. The description and the checks are
 judged as on every run. Where the first message names findings of the runs before,
-`{review}/earlier.json` holds them, and you give each of them its state as item 5 says.
+`{review}/earlier.json` holds them, and you give each of them its state as item 5 says. The
+lines that answer `written` of item 2 for a new finding are those of the commits after that
+commit, so a line written up to it, which that run judged, is no line that the range wrote. For
+a finding that carries one of that run as `open`, `written` answers for the whole judged range
+of the pull request or the release, from where it starts to the head, the part that run judged
+included, as item 2 says.
 """
 
 BUILT_MESSAGE = """\
@@ -638,6 +695,16 @@ at most {max_turns} turns, one turn being one response of yours.
    commits that the default branch does not hold yet. A departure from a recommendation, or
    a document the change leaves stale, is a finding that does not block. Name the document
    and the section the change goes against.
+   For each finding that quotes a sentence, answer in `quote_test` three questions, which set
+   whether it blocks: `whole`, whether `quote` stands whole with the subject that limits the
+   sentence, not cut from the words that narrow it to some cases; `written`, whether the range
+   itself wrote what breaks the rule, as this item says it does; and `named`, whether the
+   sentence names the case in its own words, rather than leaving it open to one reading among
+   others. The script sets `blocking` from them: the finding blocks where all three hold and
+   only there, whatever `blocking` you gave. Where the finding names a line of a file, the
+   lines that the range added or changed answer `written`, and they decide it: name the line
+   where the rule is broken. The comment shows the three answers under the quote, so answer a
+   like case alike on every range.
 3. Judge the commit messages in `{review}/log.txt` by what the documents ask of a commit,
    where they ask anything. What they ask of a pull request alone, its title, its
    description, its checks, is judged on the release pull request, not here.
@@ -648,8 +715,8 @@ at most {max_turns} turns, one turn being one response of yours.
    section it goes against (empty when none), its file (empty when it concerns the range
    as a whole), its line (null when there is none), whether it blocks, its text in one or
    two sentences, and in `quote` the sentence of that document it breaks, empty where it
-   quotes none. Call it in your last turn and nothing after it: the verdict is your only
-   output.
+   quotes none, with the three answers of item 2 in `quote_test`, null where it quotes none.
+   Call it in your last turn and nothing after it: the verdict is your only output.
 """
 
 RANGE_MESSAGE = """\
@@ -691,7 +758,13 @@ by one that does not block: `reason` then says in one sentence why it no longer 
 finding of that run that blocked stops blocking only as `fixed`, or `open` and carried by a
 finding that does not block with that one sentence in `reason`, of which the comment says that
 it blocked before and no longer blocks, and why. An answer that lets it stop blocking without
-that sentence is refused. Call `submit_verdict` with `earlier` then.
+that sentence is refused. Call `submit_verdict` with `earlier` then. The lines that answer
+`written` of item 2 for a new finding are those of the commits after that commit, so a line
+written up to it, which that run judged, is no line that the range wrote. For a finding that
+carries one of that run as `open`, `written` answers for the whole judged range, from where it
+starts to the commit, the part that run judged included, and the lines of that whole range
+decide it: a line that the range changed anywhere in it counts. So a finding that blocked on
+that run does not stop blocking by this answer alone.
 """
 
 RANGE_BUILT_MESSAGE = """\
@@ -733,7 +806,11 @@ VERDICT_SCHEMA: dict[str, object] = {
                         "anyOf": [{"type": "integer"}, {"type": "null"}],
                         "description": "The line, null when there is none.",
                     },
-                    "blocking": {"type": "boolean"},
+                    "blocking": {
+                        "type": "boolean",
+                        "description": "Whether the finding blocks, by your reading. Where it "
+                        "quotes a sentence, the script sets it from `quote_test`.",
+                    },
                     "text": {"type": "string", "description": "One or two sentences."},
                     "quote": {
                         "type": "string",
@@ -741,8 +818,42 @@ VERDICT_SCHEMA: dict[str, object] = {
                         "the change breaks, word for word as that document holds it; a finding "
                         "that blocks needs it. Empty where the finding quotes none.",
                     },
+                    QUOTE_TEST: {
+                        "anyOf": [
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "whole": {
+                                        "type": "boolean",
+                                        "description": "Whether `quote` stands whole, with "
+                                        "the subject that limits the sentence.",
+                                    },
+                                    "written": {
+                                        "type": "boolean",
+                                        "description": "Whether the judged range itself wrote "
+                                        "what breaks the rule. Where the finding names a line, "
+                                        "the lines that the range changed decide it. For a "
+                                        "finding that carries one of the run before as open, "
+                                        "it answers for the whole judged range, the part that "
+                                        "run judged included.",
+                                    },
+                                    "named": {
+                                        "type": "boolean",
+                                        "description": "Whether the sentence names the case in "
+                                        "its own words, rather than leaving it open.",
+                                    },
+                                },
+                                "required": list(TEST_ANSWERS),
+                                "additionalProperties": False,
+                            },
+                            {"type": "null"},
+                        ],
+                        "description": "The fixed test of a finding that quotes a sentence, "
+                        "which sets whether it blocks: it blocks where all three answers hold, "
+                        "and only there. Null where the finding quotes none.",
+                    },
                 },
-                "required": ["document", "file", "line", "blocking", "text", "quote"],
+                "required": ["document", "file", "line", "blocking", "text", "quote", QUOTE_TEST],
                 "additionalProperties": False,
             },
         },
@@ -1673,8 +1784,8 @@ def finding_problem(finding: object) -> str | None:
         set(FINDING_KEYS) <= set(finding) <= {*FINDING_KEYS, QUOTE}
     ):
         return (
-            "each finding must have document, file, line, blocking, text and quote, and no "
-            "other key"
+            "each finding must have document, file, line, blocking, text, quote and quote_test, "
+            "and no other key"
         )
     line = finding["line"]
     if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
@@ -1963,12 +2074,22 @@ def range_lines(patch: bytes) -> dict[str, list[list[int]]]:
     return runs
 
 
-def write_lines(workspace: Path, review: Path, head: str, summary: str | None) -> None:
+def write_lines(
+    workspace: Path,
+    review: Path,
+    head: str,
+    summary: str | None,
+    whole: Sequence[str] | None = None,
+) -> None:
     """``lines.json``: the lines of ``head`` that the judged range changed, and its files.
 
     The lines come from ``diff.patch``, as the judge reads it (``range_lines``), and the files
     from the checkout's tree of ``head``, the judged commit: None where it does not give that
-    tree, and the job summary names that commit (.github#106).
+    tree, and the job summary names that commit (.github#106). Where the run builds on an
+    earlier one, ``whole`` names the diff of the whole judged range, from where it starts to
+    ``head``, and its lines go under ``whole_range``: they answer the second question of the
+    fixed test of a finding that the run carries (fix round 1 of #199). The checkout already
+    holds that history, which the run walked to find the commit it builds on.
     """
     tree = _local_tree(workspace, head)
     if tree is None:
@@ -1982,6 +2103,8 @@ def write_lines(workspace: Path, review: Path, head: str, summary: str | None) -
         "files": range_lines((review / "diff.patch").read_bytes()),
         "tree": None if tree is None else sorted(tree),
     }
+    if whole is not None:
+        data[WHOLE_RANGE] = range_lines(_git(workspace, *DIFF_ARGS, *whole))
     (review / LINES_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -2146,6 +2269,8 @@ def prepare(
         own = earlier if earlier is not None else _own_run(pr_json)
         start = since if tag is not None else _merge_base(workspace, base, head)
         built, unread = find_built(repo, workspace, start, head, own)
+    # The whole judged range, which the lines of a carried finding speak of (fix round 1 of #199).
+    whole = (f"{since}...{head}",)
     if built is not None:
         _notice(built_notice(built, "the head"), summary)
         since = built.commit
@@ -2170,7 +2295,7 @@ def prepare(
         f"--format={LOG_FORMAT}",
         f"{since}..{head}",
     )
-    write_lines(workspace, review, head, summary)
+    write_lines(workspace, review, head, summary, whole if built is not None else None)
     (review / "pr.json").write_bytes(pr_json)
     version = None
     if release:
@@ -2349,7 +2474,11 @@ def prepare_range(
     links = _links_documents(workspace, main, repo)
     built, unread = find_built(repo, workspace, since, commit, None) if links else (None, None)
     untagged = "conventions: no release tag is reachable from the commit; the review judges what"
+    whole: tuple[str, ...] | None = None
     if built is not None:
+        # The whole judged range, which the lines of a carried finding speak of (fix round 1 of
+        # #199): from the tag, since a range builds on a run only where it starts at one.
+        whole = (f"{since}...{commit}",)
         since = built.commit
         diff, log = (f"{since}...{commit}",), (f"{since}..{commit}",)
         _notice(built_notice(built, f"the commit {commit}"), summary)
@@ -2369,7 +2498,7 @@ def prepare_range(
     _git_to_file(
         workspace, review / "log.txt", "log", "--no-decorate", f"--format={LOG_FORMAT}", *log
     )
-    write_lines(workspace, review, commit, summary)
+    write_lines(workspace, review, commit, summary, whole)
     meta = {
         "kind": RANGE_KIND,
         "repo": repo,
@@ -2698,10 +2827,37 @@ def verdict_problem(args: object) -> str | None:
     if not isinstance(findings, list):
         return "findings must be a list"
     for finding in findings:
-        problem = finding_problem(finding)
+        untested = (
+            {key: value for key, value in finding.items() if key != QUOTE_TEST}
+            if isinstance(finding, Mapping)
+            else finding
+        )
+        problem = finding_problem(untested) or quote_test_problem(finding)
         if problem:
             return problem
     return None
+
+
+def quote_test_problem(finding: Mapping[str, object]) -> str | None:
+    """Why the fixed test of ``finding`` is not as ``submit_verdict`` takes it, or None.
+
+    A finding that quotes a sentence answers the three questions, each true or false (step 3 of
+    .github 0.6.0); one that quotes none gives the test as null, and an answer it gives anyway is
+    not recorded (``tested``).
+    """
+    test = finding.get(QUOTE_TEST)
+    if not quoted(finding):
+        return None
+    if (
+        isinstance(test, Mapping)
+        and set(test) == set(TEST_ANSWERS)
+        and all(isinstance(test[key], bool) for key in TEST_ANSWERS)
+    ):
+        return None
+    return (
+        "a finding that quotes a sentence answers quote_test with whole, written and named, each "
+        "true or false"
+    )
 
 
 def earlier_problem(args: Mapping[str, object], earlier: EarlierRun | None) -> str | None:
@@ -3026,6 +3182,100 @@ def settled(
     return out
 
 
+def written_by_lines(finding: Mapping[str, object]) -> bool | None:
+    """The second answer of the fixed test by the judged range's lines; None where they tell none.
+
+    ``finding`` is ``settled``: its line is one of its file at the head, and its mark says what
+    the range changed. Where it names a line, the lines decide: one that the range added or
+    changed, the range wrote, and one of a file that the range changed elsewhere or left as it
+    was, it did not (.github#151). Where it names no line, as an omission, a file the range adds
+    or removes, a commit or the description does, or its file was not compared, they tell
+    nothing, and the judge's answer stands.
+    """
+    if not isinstance(finding.get("line"), int):
+        return None
+    return {"line changed": True, "line unchanged": False, "file unchanged": False}.get(
+        str(finding.get("mark"))
+    )
+
+
+def open_carriers(args: Mapping[str, object]) -> frozenset[int]:
+    """The findings of ``args``, by their number from 1, that carry one of the run before, open.
+
+    Read before ``earlier_problem`` checks the states, so a state that does not read names none:
+    that verdict is refused all the same.
+    """
+    entries = args.get("earlier")
+    return frozenset(
+        entry["finding"]
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, Mapping)
+        and entry.get("state") == "open"
+        and isinstance(entry.get("finding"), int)
+        and not isinstance(entry.get("finding"), bool)
+    )
+
+
+def tested(args: Mapping[str, object], material: Material, sandbox: Sandbox) -> dict[str, object]:
+    """``args`` with each finding's ``blocking`` as the fixed test sets it (.github#192).
+
+    ``args`` passed ``verdict_problem``. A finding that quotes a sentence blocks where its three
+    answers hold and only there, whatever the judge's own ``blocking``: the quote stands whole
+    with its subject, the judged range wrote what breaks the rule, and the sentence names the
+    case. The second is the lines' where they tell it (``written_by_lines``), recorded as
+    ``lines_written``, and they decide it. A finding that carries one of the run before, open,
+    takes no mark (``settled``), but its second answer speaks of the whole judged range, so the
+    lines of that range decide it too (fix round 1 of #199): ``lines`` where the run builds on
+    none, and ``whole_range`` where it builds on an earlier run, whose ``lines`` stop at the
+    commit it built on. On such a run ``lines_from`` records which lines answered, so the
+    comment names them: a new finding there that the part before that commit wrote does not
+    block, and blocks once carried (fix round 2 of #199). A finding that quotes none keeps the
+    judge's ``blocking`` and records no test: the rule of the quote takes it then.
+    """
+    carried = open_carriers(args)
+    whole = material if material.built is None else replace(material, lines=material.whole_range)
+    findings: list[dict[str, object]] = []
+    for number, finding in enumerate(args["findings"], 1):
+        item = {key: value for key, value in finding.items() if key != QUOTE_TEST}
+        test = finding.get(QUOTE_TEST)
+        if quoted(item) and isinstance(test, Mapping):
+            answers = {key: test[key] is True for key in TEST_ANSWERS}
+            written = answers["written"]
+            judged = whole if number in carried else material
+            by_lines = written_by_lines(settled(item, judged, sandbox))
+            item[QUOTE_TEST] = answers
+            if by_lines is not None:
+                item[LINES_WRITTEN] = written = by_lines
+                if material.built is not None:
+                    item[LINES_FROM] = WHOLE_LINES if number in carried else AFTER_BUILT
+            item["blocking"] = answers["whole"] and written and answers["named"]
+        findings.append(item)
+    return {**args, "findings": findings}
+
+
+def quote_test_line(finding: Mapping[str, object]) -> str | None:
+    """The comment's line of the fixed test under a finding that quotes a sentence, or None.
+
+    It gives the three answers, the second as the lines gave it where they decided it, and the
+    judge's answer beside it where the two differ. On a run that builds on an earlier one it
+    names the lines that answered, after the commit built on or of the whole range.
+    """
+    test = finding.get(QUOTE_TEST)
+    if not (
+        isinstance(test, Mapping) and all(isinstance(test.get(key), bool) for key in TEST_ANSWERS)
+    ):
+        return None
+    word = {True: "yes", False: "no"}
+    written = word[test["written"]]
+    by_lines = finding.get(LINES_WRITTEN)
+    if isinstance(by_lines, bool):
+        lines = LINES_NAMED.get(str(finding.get(LINES_FROM)), "its lines")
+        written = f"{word[by_lines]}, by {lines}"
+        if by_lines is not test["written"]:
+            written += f", though the judge answered {word[test['written']]}"
+    return TEST_LINE.format(whole=word[test["whole"]], written=written, named=word[test["named"]])
+
+
 # --- the review --------------------------------------------------------------------------
 
 
@@ -3237,6 +3487,10 @@ class Material:
     # The files of the head's tree: of a file the range did not change, only one of them is
     # marked. None where the checkout did not give that tree: such a file is then not compared.
     head_files: frozenset[str] | None = frozenset()
+    # The lines of the whole judged range where the review builds on an earlier run, which answer
+    # `written` of a finding it carries (fix round 1 of #199); None where it builds on none, whose
+    # ``lines`` are the whole range's.
+    whole_range: dict[str, tuple[tuple[int, int], ...]] | None = None
     # A range of commits, no pull request (step 3.1 of .github 0.5.0): ``head`` is its commit,
     # ``pr`` 0 and ``base`` empty, ``since`` the release tag's commit, or where no release tag is
     # reachable the commit's first parent (.github#138), and empty for a commit with no parent.
@@ -3285,7 +3539,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         raise PrepareError(f"{review_label}/meta.json names no release version")
     documents = _documents(review, review_label)
     earlier = _load_earlier(review, review_label)
-    lines, head_files = _load_lines(review, review_label, head)
+    lines, head_files, whole_range = _load_lines(review, review_label, head)
     built, unread = _built_meta(meta, review_label)
     return Material(
         workspace,
@@ -3303,6 +3557,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         earlier=earlier,
         lines=lines,
         head_files=head_files,
+        whole_range=whole_range,
         built=built,
         unread=unread,
         own=None if own is None else tuple(own),
@@ -3388,7 +3643,7 @@ def load_range_material(workspace: Path, review: Path) -> Material:
         raise PrepareError(f"{label}/meta.json names no range")
     documents = _documents(review, label)
     earlier = _load_earlier(review, label)
-    lines, head_files = _load_lines(review, label, commit)
+    lines, head_files, whole_range = _load_lines(review, label, commit)
     built, unread = _built_meta(meta, label)
     return Material(
         workspace,
@@ -3404,6 +3659,7 @@ def load_range_material(workspace: Path, review: Path) -> Material:
         earlier=earlier,
         lines=lines,
         head_files=head_files,
+        whole_range=whole_range,
         is_range=True,
         built=built,
         unread=unread,
@@ -3449,39 +3705,56 @@ def _load_earlier(review: Path, label: str) -> EarlierRun | None:
     return EarlierRun(head, findings, len(decisions), heads=heads if set(heads) != {head} else None)
 
 
+Runs = dict[str, tuple[tuple[int, int], ...]]
+
+
+def _runs(files: object) -> tuple[Runs, bool]:
+    """``files`` of ``lines.json`` as runs of lines by path, and whether each value is a line."""
+    if not isinstance(files, dict):
+        raise TypeError("the lines are no mapping")
+    lines = {
+        str(path): tuple((int(first), int(last)) for first, last in runs)
+        for path, runs in files.items()
+    }
+    numbers = all(
+        isinstance(value, int) and not isinstance(value, bool)
+        for runs in files.values()
+        for run in runs
+        for value in run
+    )
+    return lines, numbers
+
+
 def _load_lines(
     review: Path, label: str, head: str
-) -> tuple[dict[str, tuple[tuple[int, int], ...]] | None, frozenset[str] | None]:
-    """The lines that the judged range changed, and the head's files, from ``lines.json``.
+) -> tuple[Runs | None, frozenset[str] | None, Runs | None]:
+    """The lines that the judged range changed, the head's files, and the whole range's lines.
 
-    None and no files where prepare wrote no ``lines.json``; PrepareError where it names another
-    head or does not read as runs of lines and paths.
+    From ``lines.json``: None and no files where prepare wrote none; PrepareError where it names
+    another head or does not read as runs of lines and paths. The whole range's lines are None
+    where the run builds on none (fix round 1 of #199).
     """
     if not (review / LINES_FILE).exists():
-        return None, frozenset()
+        return None, frozenset(), None
     problem = PrepareError(f"{label}/{LINES_FILE} is unreadable")
     try:
         data = json.loads((review / LINES_FILE).read_text(encoding="utf-8"))
-        files, tree = data["files"], data["tree"]
-        lines = {
-            str(path): tuple((int(first), int(last)) for first, last in runs)
-            for path, runs in files.items()
-        }
+        tree = data["tree"]
+        lines, numbers = _runs(data["files"])
+        whole, whole_numbers = None, True
+        if WHOLE_RANGE in data:
+            whole, whole_numbers = _runs(data[WHOLE_RANGE])
         readable = (
             data["head"] == head
-            and all(
-                isinstance(value, int) and not isinstance(value, bool)
-                for runs in files.values()
-                for run in runs
-                for value in run
-            )
+            and numbers
+            and whole_numbers
             and (tree is None or (isinstance(tree, list) and all(isinstance(p, str) for p in tree)))
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise problem from exc
     if not readable:
         raise problem
-    return lines, None if tree is None else frozenset(tree)
+    return lines, None if tree is None else frozenset(tree), whole
 
 
 def system_prompt(material: Material, max_turns: int) -> list[dict[str, object]]:
@@ -3844,23 +4117,26 @@ def _loop(
         for call in calls:
             outcome.tool_calls[call.name] = outcome.tool_calls.get(call.name, 0) + 1
             if call.name == "submit_verdict":
-                problem = verdict_problem(call.input) or earlier_problem(
-                    call.input, material.earlier
-                )
+                problem = verdict_problem(call.input)
                 unquoted: dict[int, str] = {}
+                given: Mapping[str, object] = call.input
                 if problem is None:
-                    unquoted = unquoted_findings(call.input["findings"], material.documents)
+                    # The fixed test sets each blocking before the rules that read it (step 3).
+                    given = tested(call.input, material, sandbox)
+                    problem = earlier_problem(given, material.earlier)
+                if problem is None:
+                    unquoted = unquoted_findings(given["findings"], material.documents)
                     if unquoted and not asked:
                         # Once, as a malformed verdict is answered (.github#116).
                         asked = True
                         problem = quote_problem(
-                            call.input["findings"],
+                            given["findings"],
                             unquoted,
                             material.documents,
-                            carriers(call.input, material.earlier),
+                            carriers(given, material.earlier),
                         )
                 if problem is None:
-                    accept(outcome, call.input, material, unquoted)
+                    accept(outcome, given, material, unquoted)
                     return
                 answer, is_error = f"invalid verdict: {problem}; call submit_verdict again", True
             else:
@@ -3928,11 +4204,13 @@ def accept(
 ) -> None:
     """The verdict of a valid ``submit_verdict`` into ``outcome``.
 
-    A finding of ``unquoted``, still without a quote its document holds after the judge was
-    asked again, stays and does not block, marked with why (.github#116), but where it carries
-    as open a finding of the run before that blocked: that one keeps blocking, marked too (fix
-    round 1 of #148). The verdict is ``not ready`` exactly where a finding blocks then, and
-    ``ready`` where none does, whatever the judge gave, asked again or not.
+    ``args`` is ``tested``: a finding that quotes a sentence blocks by its fixed test (step 3 of
+    .github 0.6.0), and keeps its answers for the comment. A finding of ``unquoted``, still
+    without a quote its document holds after the judge was asked again, stays and does not
+    block, marked with why (.github#116), but where it carries as open a finding of the run
+    before that blocked: that one keeps blocking, marked too (fix round 1 of #148). The verdict
+    is ``not ready`` exactly where a finding blocks then, and ``ready`` where none does,
+    whatever the judge gave, asked again or not.
     """
     findings = args["findings"] if isinstance(args["findings"], list) else []
     kept = carriers(args, material.earlier)
@@ -4745,9 +5023,11 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     then the findings of the run before, each with what became of it (``became``), and the
     hidden last line (``run_line``). Under a finding stands the sentence it quotes (step 6 of
     .github 0.5.0), or, where its quote does not stand, one line that says so and whether it
-    still blocks (``unquoted_line``). A blocking finding makes the verdict ``not ready``. A
-    range's verdict file (its ``range`` of the kind ``range``) says what range was judged, and
-    a finding without a file concerns the range; ``head`` is then the judged commit. Where the
+    still blocks (``unquoted_line``), then, under a finding that quotes a sentence, the answers
+    of its fixed test (``quote_test_line``, step 3 of .github 0.6.0), which the hidden last line
+    does not carry. A blocking finding makes the verdict ``not ready``. A range's verdict file
+    (its ``range`` of the kind ``range``) says what range was judged, and a finding without a
+    file concerns the range; ``head`` is then the judged commit. Where the
     verdict file says what the run built on (``built``, step 4 of .github 0.5.0), a line after
     ``Judged:`` names the run and the commit it built on, or says that it built on none and why.
     """
@@ -4820,6 +5100,11 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             lines.append(f"{under}{note}")
         elif quote:
             lines.append(f"{under}> {quote}")
+        # Then the answers of the fixed test, under every finding that quotes a sentence,
+        # blocking or not (step 3 of .github 0.6.0).
+        test = quote_test_line(finding)
+        if test:
+            lines.append(f"{under}{test}")
     earlier = result.get("earlier") if isinstance(result.get("earlier"), dict) else {}
     before_head = earlier.get("head")
     if isinstance(before_head, str) and SHA.fullmatch(before_head):
@@ -5155,15 +5440,19 @@ def _report(
     _append(summary, line + "\n")
     if not findings:
         return
-    # A dry run prints the marks and the states as the comment shows them (.github#95).
+    # A dry run prints the marks, the tests and the states as the comment shows them (.github#95,
+    # step 3 of .github 0.6.0).
     for finding in outcome.redacted_findings():
         print(_listed(finding, whole) + marked(finding, whole))
         note = unquoted_line(finding)
         quote = one_line(shown_quote(finding), 2000)
+        test = quote_test_line(finding)
         if note:
             print(f"   {note}")
         elif quote:
             print(f"   > {quote}")
+        if test:
+            print(f"   {test}")
     earlier = outcome.redacted_earlier()
     if earlier is None:
         return

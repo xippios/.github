@@ -421,9 +421,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     a commit below a merge of the default branch among them, and says that the default branch
     holds every other commit of the range; `meta.json` carries them as `own`. More than 20 are
     left to `meta.json`, and where the default branch holds every commit of the range, the
-    first message says so. The judge's instructions hold both rules, and the script holds
-    neither by itself: it does not check that a finding lies on a line that the range changed,
-    and a finding names no commit.
+    first message says so. The judge's instructions hold both rules. The script holds the first
+    where a finding that quotes a sentence names a line, by the fixed test (below), and a finding
+    names no commit, so the second is the judge's alone.
   - **The line** (https://github.com/xippios/.github/issues/85): a finding names a line only
     where its file has that line at the head, counted as `read_file` counts lines; where it
     has not, as in a file the head lacks or one the tools refuse, the finding keeps its file
@@ -446,9 +446,50 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     carries, as open, one of the run before is no new finding and carries no mark: it blocks by
     the range that the run before judged, which the lines of a run that builds on that run do
     not hold, and the list of the run before names it. These are the lines
-    that the rule of what the range itself breaks speaks of (above), and the script marks them
-    without holding that rule. The hidden last line carries no mark, so a run reads a comment
-    written before the mark by lines as it reads one written after it, and builds on it alike.
+    that the rule of what the range itself breaks speaks of (above). The mark decides nothing by
+    itself, and the fixed test (below) holds that rule by the same lines. The hidden last line
+    carries no mark, so a run reads a comment written before the mark by lines as it reads one
+    written after it, and builds on it alike.
+  - **The fixed test** (https://github.com/xippios/.github/issues/171, the human's decision on
+    https://github.com/xippios/.github/issues/192): for each finding that quotes a sentence,
+    the judge answers three questions in `quote_test` of `submit_verdict`, and the script sets
+    whether the finding blocks from them, where all three hold and only there, whatever the
+    judge's own `blocking`. `whole`: the quote stands whole with the subject that limits the
+    sentence. `written`: the judged range itself wrote what breaks the rule, as the rule of what
+    the range itself breaks says (above). `named`: the sentence names the case in its own words
+    and does not leave it open. Where the finding names a line, the lines of `lines.json` answer
+    `written` and decide it: a line that the range added or changed it wrote, another line of a
+    changed file or one of a file that it left as it was it did not, so a rule broken in a line
+    that the range did not change does not block (https://github.com/xippios/.github/issues/151).
+    Where the finding names no line, as an omission, a file added or removed, a commit or the
+    description does, or its file was not compared, the judge's answer stands. A run that builds
+    on an earlier one answers `written` of a new finding by the lines of the commits after the
+    commit it built on. A finding that carries, as open, one of the run before takes no mark
+    (above), but its `written` answers for the whole judged range of the pull request or the
+    release, the part that the run before judged included, and the lines of that whole range
+    decide it. `lines.json` holds them under `whole_range` where the run builds on an earlier
+    one, from the diff of the whole range that the checkout already holds, since the run walked
+    its history to find the commit it built on. Where both runs build on none, a finding and its
+    carrier on the same line answer alike. Where the run that gives a finding builds on an
+    earlier one and its line was written up to the commit it built on, the finding does not
+    block there and blocks once carried, so the line under the quote names the lines that
+    answered: "Test of the quote: whole with its subject, yes. Written by the judged range, no,
+    by the lines after the commit built on. Names the case, yes." for a new finding of such a
+    run, and "Test of the quote: whole with its subject, yes. Written by the judged range, yes,
+    by the lines of the whole range, the part judged before included. Names the case, yes." for
+    a carrier there. The script refuses a verdict whose finding quotes a sentence
+    without the three answers, as it refuses a malformed verdict, and makes no second call of the
+    judge. A finding that quotes no sentence, a red `ci` among them where the judge quotes none,
+    records no answers and blocks as the rule of the quote says (above): it does not block, but
+    one that carries a finding of the run before that blocked keeps blocking. The rules of the
+    quote and of a finding of the run before then read the blocking that the test set. The
+    comment shows the answers under the quote of every finding that quotes a sentence, blocking
+    or not, as "Test of the quote: whole with its subject, yes. Written by the judged range, no,
+    by its lines. Names the case, yes.", and where the lines and the judge differ it names the
+    judge's answer too. So a finding that alone decides a verdict is judged alike wherever the
+    same sentence meets the same case, or the comment shows which answer made the difference.
+    The hidden last line carries no answers, so a run reads a comment written before the test as
+    it reads one written after it, and builds on it alike.
   - **What the model may do**: nothing but read. Before it starts, `conventions.py
     prepare` empties `.review/`, so nothing the pull request carries there survives, and writes
     its material there: `diff.patch` and `log.txt` of the range, `lines.json` (the mark, above),
@@ -628,6 +669,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     where no finding blocks once these rules are applied, and `not ready` exactly where one
     blocks, whatever verdict the judge gave. A range has no pull request, so no decision
     places a finding of it.
+  - **The fixed test** (https://github.com/xippios/.github/issues/171): a finding of a range
+    that quotes a sentence answers the three questions of a pull request's (above), by the same
+    code, and blocks where all three hold and only there. Its `written` is answered by the lines
+    that the range changed where it names a line, those of the commits after the commit built
+    on where the run builds on one, and for a finding that carries one of that run, open, those
+    of the whole range from where it starts to the commit. The comment shows the answers under
+    its quote.
   - **What the range itself breaks** (https://github.com/xippios/.github/issues/151,
     https://github.com/xippios/.github/issues/152): a finding of a range blocks only where the
     range itself breaks the rule, in a line that it adds or changes, in a file that it adds or
@@ -644,7 +692,8 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     the default branch holds no other commit, so a finding on the subject, the message or the
     place in the order of one of its commits never blocks; only a dispatch on another branch
     judges commits that the default branch does not hold yet. The judge's instructions hold
-    both rules, and the script holds neither by itself.
+    both rules. The script holds the first where a finding that quotes a sentence names a line,
+    by the fixed test (above), and the second is the judge's alone.
   - **The key**: where `ANTHROPIC_API_KEY` is empty, the step `Key`, `conventions.py range-key`,
     fails the job with the Gate's sentence before the commit is checked out. The keys of
     several lines, the failover, the redaction, the public log and the line of an API error,
@@ -966,7 +1015,7 @@ workflow token's whatever `gh`'s login, and posts nothing. `--earlier <file>` ta
 file that an earlier dry run wrote with `--out`, which names the pull request and the head
 that run judged, and stands for the check's comment, so a dry run judges as a later run before
 any comment carries the hidden line. It refuses, before any clone, the file of a run that
-returned no verdict and that of another pull request. It prints the states and the marks as the comment shows them, after the
+returned no verdict and that of another pull request. It prints the states, the marks and the tests as the comment shows them, after the
 findings. Both forms below look for the judged commit to build on as the workflow does: each
 reads the runs before with gh's login and prints which judged commit it builds on, or that it
 builds on none and why, before the review starts. It needs

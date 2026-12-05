@@ -70,10 +70,13 @@ def finding(
     quote=None,
 ):
     """A finding as the judge gives it; with ``quote``, the sentence it quotes (step 6 of .github
-    0.5.0), which a blocking finding needs."""
+    0.5.0), which a blocking finding needs, and the fixed test that sets whether it blocks (step 3
+    of .github 0.6.0), answered as its ``blocking`` reads."""
     item = {"document": document, "file": file, "line": line, "blocking": blocking, "text": text}
     if quote is not None:
         item["quote"] = quote
+    if quote is not None and quote.strip():
+        item["quote_test"] = {"whole": True, "written": True, "named": blocking}
     return item
 
 
@@ -567,13 +570,15 @@ def test_a_finding_without_its_document_is_answered_as_an_error(
     answer = client.messages.requests[1]["messages"][-1]["content"][0]
     assert answer["is_error"] is True
     assert (
-        "each finding must have document, file, line, blocking, text and quote, and no other key"
-        in (answer["content"])
+        "each finding must have document, file, line, blocking, text, quote and quote_test, and no "
+        "other key" in (answer["content"])
     )
     schema = next(tool for tool in fr.TOOLS if tool["name"] == "submit_verdict")["input_schema"]
     item = schema["properties"]["findings"]["items"]
-    assert list(item["properties"]) == ["document", "file", "line", "blocking", "text", "quote"]
-    assert item["required"] == ["document", "file", "line", "blocking", "text", "quote"]
+    # Step 3 of .github 0.6.0 added the fixed test after the quote.
+    keys = ["document", "file", "line", "blocking", "text", "quote", "quote_test"]
+    assert list(item["properties"]) == keys
+    assert item["required"] == keys
 
 
 def test_a_blocking_finding_makes_it_not_ready(workspace: Path, tmp_path: Path, api) -> None:
@@ -3043,14 +3048,19 @@ def test_dry_run_prepares_and_reviews(
     code = fr.main(["dry-run", "--repo", REPO, "--pr", "7", "--out", str(out_file)])
     assert code == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[-4].startswith("conventions: verdict=not ready findings=2 blocking=1 turns=2 ")
+    assert out[-5].startswith("conventions: verdict=not ready findings=2 blocking=1 turns=2 ")
     assert (
-        out[-3]
+        out[-4]
         == "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: Key [redacted] here. "
         "The judged range changed its line."
     )
-    # The sentence it quotes, under it, as the comment shows it (step 6 of .github 0.5.0).
-    assert out[-2] == f"   > {CORE_RULE}"
+    # The sentence it quotes, under it, as the comment shows it (step 6 of .github 0.5.0), and the
+    # answers of its fixed test, the second by the lines (step 3 of .github 0.6.0).
+    assert out[-3] == f"   > {CORE_RULE}"
+    assert out[-2] == (
+        "   Test of the quote: whole with its subject, yes. Written by the judged range, yes, by "
+        "its lines. Names the case, yes."
+    )
     assert out[-1] == "the pull request [non-blocking] A finding."
     answer = client.messages.requests[1]["messages"][-1]["content"][0]["content"]
     assert "+VALUE = 2" in answer
@@ -3709,13 +3719,20 @@ def test_a_finding_that_carries_one_of_the_run_before_takes_no_mark(
     """Finding 1 of the review of #196: a carrier is no new finding. It blocks by the range that
     the run before judged, which the lines of this run's range do not hold where it builds on
     that run, so a mark of them would read against its verdict: it takes none, whether what it
-    carries blocked or not, and a new finding beside it takes its own."""
+    carries blocked or not, and a new finding beside it takes its own. The lines of the whole
+    range answer the carrier's `written` (fix round 1 of #199), and that range wrote line 1."""
     before = [
         finding(file="src/pkg/mod.py", line=1, blocking=True, text="A stray value.", quote=RULE),
         finding(file="src/pkg/mod.py", line=2, text="A note."),
     ]
     with_earlier(workspace, before)
     with_lines(workspace, {"src/pkg/mod.py": [[2, 2]]})
+    lines = json.loads((workspace / ".review" / "lines.json").read_text())
+    lines["whole_range"] = {"src/pkg/mod.py": [[1, 2]]}
+    (workspace / ".review" / "lines.json").write_text(json.dumps(lines))
+    meta = json.loads((workspace / ".review" / "meta.json").read_text())
+    meta["built"] = {"commit": "e" * 40, "ready": False, "run": None, "by": "pull request"}
+    (workspace / ".review" / "meta.json").write_text(json.dumps(meta))
     carrier = finding(
         file="src/pkg/mod.py", line=1, blocking=True, text="A stray value, still.", quote=RULE
     )
@@ -3886,20 +3903,27 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
         {**before, "state": "open", "finding": 1, "reason": ""}
     ]
     out = capsys.readouterr().out.splitlines()
-    assert out[-5:] == [
-        out[-5],
+    assert out[-6:] == [
+        out[-6],
         (
             # It carries the finding of the run before: no mark (finding 1 of the review of #196).
             "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, still."
         ),
         f"   > {CORE_RULE}",
+        # A carrier's second answer is the whole range's lines', from the base to the head, though
+        # it takes no mark (fix round 1 of #199), and the line says so (fix round 2 of #199).
+        (
+            "   Test of the quote: whole with its subject, yes. Written by the judged range, "
+            "yes, by the lines of the whole range, the part judged before included. Names the "
+            "case, yes."
+        ),
         f"The run before judged {earlier} and gave 1 finding:",
         (
             "1. src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value. "
             "Open: finding 1 above."
         ),
     ]
-    assert out[-5].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
+    assert out[-6].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
 
 
 @pytest.mark.parametrize("content", ['{"verdict": "ready", "findings": []}', "not json", None])
