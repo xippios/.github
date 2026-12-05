@@ -28,14 +28,19 @@ from test_built_on import (
     check,
     gh,
     make_line,
+    make_release,
     merged_by,
     meta_of,
+    pr_comment,
+    pull_request,
     range_body,
     range_prepare,
     run_url,
 )
+from test_built_on import prepare as built_prepare
 from test_conventions import FakeClient, actions, call, fake_gh, message
-from test_lines import lines_of, range_comment_before
+from test_lines import lines_of, pull_comment_before, range_comment_before
+from test_range_review import finding
 
 __all__ = ["actions", "fake_gh", "gh"]
 
@@ -185,8 +190,16 @@ LINES_DECIDE = (
     "`written`, and they decide it"
 )
 BUILT_LINES = (
-    "The lines that answer `written` of item 2 are those of the commits after that commit, so a "
-    "line written up to it, which that run judged, is no line that the range wrote."
+    "The lines that answer `written` of item 2 for a new finding are those of the commits after "
+    "that commit, so a line written up to it, which that run judged, is no line that the range "
+    "wrote."
+)
+# Finding 2 of the review of #199: which range a carrier's `written` speaks of.
+WHOLE_WRITTEN = (
+    "`written` answers for the whole judged range of the pull request or the release, the part "
+    "that the run before judged included, and the lines of that whole range decide it: a line "
+    "that the release changed anywhere in its range counts. So a finding that blocked on the run "
+    "before does not stop blocking by this answer alone."
 )
 
 
@@ -211,13 +224,34 @@ def test_the_judges_instructions_hold_the_fixed_test(text: str, alike: str) -> N
 def test_the_instructions_of_a_run_built_on_another_say_which_lines_answer() -> None:
     assert BUILT_LINES in flat(fr.BUILT_INSTRUCTIONS)
     assert BUILT_LINES in flat(fr.RANGE_BUILT_INSTRUCTIONS)
-    carried = "keeps your `written`, since that run judged the range it was written in."
-    assert f"A finding that carries one of the run before as `open` {carried}" in flat(
-        fr.INSTRUCTIONS
-    )
-    assert f"A finding that carries one of that run as `open` {carried}" in flat(
-        fr.RANGE_BUILT_INSTRUCTIONS
-    )
+    for text in (fr.INSTRUCTIONS, fr.BUILT_INSTRUCTIONS, fr.RANGE_BUILT_INSTRUCTIONS):
+        assert "keeps your `written`" not in flat(text)
+
+
+def test_the_instructions_say_which_range_a_carriers_written_answers_for() -> None:
+    """Finding 2 of the review of #199: the whole judged range, the part judged before included."""
+    item = flat(fr.INSTRUCTIONS).split(" 2. ", 1)[1].split(" 3. ", 1)[0]
+    assert f"For a finding that carries one of the run before as `open`, {WHOLE_WRITTEN}" in item
+    assert (
+        "For a finding that carries one of that run as `open`, `written` answers for the whole "
+        "judged range of the pull request or the release, from where it starts to the head, the "
+        "part that run judged included, as item 2 says."
+    ) in flat(fr.BUILT_INSTRUCTIONS)
+    assert (
+        "For a finding that carries one of that run as `open`, `written` answers for the whole "
+        "judged range, from where it starts to the commit, the part that run judged included, and "
+        "the lines of that whole range decide it: a line that the range changed anywhere in it "
+        "counts. So a finding that blocked on that run does not stop blocking by this answer "
+        "alone."
+    ) in flat(fr.RANGE_BUILT_INSTRUCTIONS)
+    for tools in (fr.TOOLS, fr.RANGE_TOOLS):
+        schema = next(tool for tool in tools if tool["name"] == "submit_verdict")["input_schema"]
+        item = schema["properties"]["findings"]["items"]["properties"]
+        written = item["quote_test"]["anyOf"][0]["properties"]["written"]["description"]
+        assert written.endswith(
+            "For a finding that carries one of the run before as open, it answers for the whole "
+            "judged range, the part that run judged included."
+        )
 
 
 # --- the mechanism -------------------------------------------------------------------------
@@ -310,22 +344,95 @@ BEFORE = {
 }
 
 
-def test_a_finding_that_carries_one_of_the_run_before_keeps_the_judges_written(
-    tmp_path: Path, api
+def earlier_from(ws: Path, result: dict) -> None:
+    """The run before as prepare writes it from the hidden line of ``result``'s comment."""
+    run = fr.run_state(fr.verdict_comment(result, REPO, EARLIER_HEAD)[0])
+    assert run is not None
+    with_earlier(ws, run.findings)
+
+
+@pytest.mark.parametrize(
+    ("line", "blocks"),
+    [(1, False), (5, True)],
+    ids=["a line the range left", "a line the range wrote"],
+)
+def test_two_runs_on_the_same_range_give_a_finding_and_its_carrier_one_standing(
+    tmp_path: Path, api, line: int, blocks: bool
 ) -> None:
-    """A carrier takes no mark (step 2), so the lines of this range, which left its line, do not
-    answer for it: it blocks by the range that the run before judged."""
+    """Finding 1 of the review of #199: a run that builds on none holds the whole range in its
+    lines, so they answer the carrier's `written` as they answered the finding's, though the
+    carrier takes no mark (step 2)."""
+    changed = {"tests/test_tasks.py": [[5, 6]]}
+    given = judged(ADAPTER, file="tests/test_tasks.py", line=line, section="tests")
+    (tmp_path / "one").mkdir()
+    ws = prepared(tmp_path / "one", changed)
+    api(message([submit(given)]))
+    first_code, first = review(ws, tmp_path / "one")
+    (tmp_path / "two").mkdir()
+    ws = prepared(tmp_path / "two", changed)
+    earlier_from(ws, first)
+    open_ = [{"number": 1, "state": "open", "finding": 1, "reason": ""}]
+    api(message([submit(given, earlier=open_)]))
+    second_code, second = review(ws, tmp_path / "two")
+    (gave,), (carried,) = first["findings"], second["findings"]
+    assert (gave["blocking"], carried["blocking"]) == (blocks, blocks)
+    assert gave["lines_written"] is carried["lines_written"] is blocks
+    assert "mark" in gave
+    assert "mark" not in carried
+    assert first_code == second_code == (1 if blocks else 0)
+    said = "yes, by its lines" if blocks else "no, by its lines, though the judge answered yes"
+    shown = TEST.format("yes", said, "yes")
+    assert [line for line in comment(first) if line.strip().startswith("Test of")] == [
+        f"   {shown}"
+    ]
+    assert [line for line in comment(second) if line.strip().startswith("Test of")] == [
+        f"   {shown}"
+    ]
+
+
+def built_on(ws: Path, whole: dict[str, list[list[int]]] | None) -> None:
+    """``ws`` prepared as a run that builds on the run before, with ``whole`` as the lines of the
+    whole judged range where prepare wrote them."""
+    meta = json.loads((ws / ".review" / "meta.json").read_text())
+    meta["built"] = {"commit": EARLIER_HEAD, "ready": False, "run": None, "by": "pull request"}
+    (ws / ".review" / "meta.json").write_text(json.dumps(meta))
+    if whole is not None:
+        lines = json.loads((ws / ".review" / "lines.json").read_text())
+        lines["whole_range"] = whole
+        (ws / ".review" / "lines.json").write_text(json.dumps(lines))
+
+
+@pytest.mark.parametrize(
+    ("whole", "written"),
+    [({"tests/test_tasks.py": [[1, 2]]}, True), ({}, False), (None, None)],
+    ids=[
+        "the whole range wrote its line",
+        "the whole range left its line",
+        "no lines of the whole range: the judge's answer",
+    ],
+)
+def test_a_carrier_on_a_run_built_on_another_answers_by_the_whole_ranges_lines(
+    tmp_path: Path, api, whole: dict | None, written: bool | None
+) -> None:
+    """Finding 1 of the review of #199: the lines after the commit built on, which left line 1,
+    answer a new finding on it, and those of the whole range answer the carrier of the run
+    before's finding on the same line."""
     ws = prepared(tmp_path, {"tests/test_tasks.py": [[5, 6]]})
+    built_on(ws, whole)
     with_earlier(ws, [BEFORE])
     carrier = judged(ADAPTER, file="tests/test_tasks.py", line=1, section="tests")
-    open_ = [{"number": 1, "state": "open", "finding": 1, "reason": ""}]
-    api(message([submit(carrier, earlier=open_)]))
-    code, result = review(ws, tmp_path)
-    (item,) = result["findings"]
-    assert item["blocking"] is True
-    assert "lines_written" not in item
-    assert "mark" not in item
-    assert code == 1
+    new = judged(GREEN, file="tests/test_tasks.py", line=1, test=(True, True, True))
+    reason = "" if written is not False else "The range that wrote the line is not this one."
+    open_ = [{"number": 1, "state": "open", "finding": 1, "reason": reason}]
+    api(message([submit(carrier, new, earlier=open_)]))
+    _code, result = review(ws, tmp_path)
+    carried, given = result["findings"]
+    assert "mark" not in carried
+    assert carried.get("lines_written") is written
+    assert carried["blocking"] is (written is not False)
+    assert given["mark"] == "line unchanged"
+    assert given["lines_written"] is False
+    assert given["blocking"] is False
 
 
 def test_a_carrier_that_the_test_takes_from_blocking_needs_the_judges_reason(
@@ -642,6 +749,64 @@ def test_a_range_builds_on_a_comment_of_each_form(
     assert lines_of(ws)["files"] == {"src/pkg/three.py": [[1, 1]]}
 
 
+ONE_TWO_THREE = {
+    "src/pkg/one.py": [[1, 1]],
+    "src/pkg/two.py": [[1, 1]],
+    "src/pkg/three.py": [[1, 1]],
+}
+
+
+def test_a_range_built_on_another_writes_the_lines_of_its_whole_range(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """Finding 1 of the review of #199: beside the lines after the commit built on, those from
+    the tag to the commit, from the history that the checkout already holds."""
+    ws, shas = make_line(tmp_path)
+    body = range_body(shas["m2"], "ready", [{**TWO, "mark": "line changed"}])
+    gh(
+        answers(
+            {
+                "checks": {shas["m2"]: [check("success")]},
+                "pulls": merged_by(shas["m2"], 12),
+                "pr_comments": {"12": [[stub_gh.comment(102, body)]]},
+            }
+        )
+    )
+    assert range_prepare(ws, shas["m3"]) == 0
+    assert meta_of(ws)["built"]["commit"] == shas["m2"]
+    lines = lines_of(ws)
+    assert lines["files"] == {"src/pkg/three.py": [[1, 1]]}
+    assert lines["whole_range"] == ONE_TWO_THREE
+
+
+def test_a_range_built_on_none_writes_no_lines_beside_its_own(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """Its own lines are the whole range's."""
+    ws, shas = make_line(tmp_path)
+    gh(answers())
+    assert range_prepare(ws, shas["m3"]) == 0
+    assert meta_of(ws)["built"] is None
+    lines = lines_of(ws)
+    assert lines["files"] == ONE_TWO_THREE
+    assert "whole_range" not in lines
+
+
+def test_a_release_built_on_its_own_run_writes_the_lines_of_its_whole_range(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """Finding 1 of the review of #199: from the release tag to the head, the part that the run
+    before judged included."""
+    ws, shas = make_release(tmp_path, rounds=2)
+    before = finding(file="CHANGELOG.md", line=1, blocking=True, text="The section is thin.")
+    gh(answers(view=pull_request([pr_comment(pull_comment_before(shas["rel1"], [before]))])))
+    assert built_prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    assert meta_of(ws)["built"]["commit"] == shas["rel1"]
+    lines = lines_of(ws)
+    assert lines["files"] == {"CHANGELOG.md": [[3, 3]]}
+    assert lines["whole_range"] == {"CHANGELOG.md": [[1, 3]], **ONE_TWO_THREE}
+
+
 # --- the README ----------------------------------------------------------------------------
 
 
@@ -663,13 +828,17 @@ def test_the_readme_says_the_rule_in_both_entries() -> None:
         ),
         "makes no second call of the judge.",
         (
-            "A finding that carries, as open, one of the run before takes no mark (above), so its "
-            "`written` stays the judge's."
+            "A run that builds on an earlier one answers `written` of a new finding by the lines "
+            "of the commits after the commit it built on."
         ),
         (
-            "A run that builds on an earlier one answers `written` by the lines of the commits "
-            "after the commit it built on."
+            "A finding that carries, as open, one of the run before takes no mark (above), but its "
+            "`written` answers for the whole judged range of the pull request or the release, the "
+            "part that the run before judged included, and the lines of that whole range decide "
+            "it, so the same finding on the same line answers alike on every run that gives or "
+            "carries it."
         ),
+        "`lines.json` holds them under `whole_range` where the run builds on an earlier one",
         '"' + TEST.format("yes", "no, by its lines", "yes") + '"',
         "The hidden last line carries no answers",
     ):
@@ -678,6 +847,11 @@ def test_the_readme_says_the_rule_in_both_entries() -> None:
     ranged = readme.split("- **The fixed test** (https://github.com/xippios/.github/issues/171): ")
     assert len(ranged) == 2
     assert "by the same code, and blocks where all three hold and only there." in ranged[1]
+    assert (
+        "for a finding that carries one of that run, open, those of the whole range from where it "
+        "starts to the commit."
+    ) in ranged[1].split(" - **", 1)[0]
+    assert "stays the judge's" not in readme
     held = "The script holds the first where a finding that quotes a sentence names a line"
     assert readme.count(held) == 2
     assert "the script holds neither by itself" not in readme

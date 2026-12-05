@@ -3719,13 +3719,20 @@ def test_a_finding_that_carries_one_of_the_run_before_takes_no_mark(
     """Finding 1 of the review of #196: a carrier is no new finding. It blocks by the range that
     the run before judged, which the lines of this run's range do not hold where it builds on
     that run, so a mark of them would read against its verdict: it takes none, whether what it
-    carries blocked or not, and a new finding beside it takes its own."""
+    carries blocked or not, and a new finding beside it takes its own. The lines of the whole
+    range answer the carrier's `written` (fix round 1 of #199), and that range wrote line 1."""
     before = [
         finding(file="src/pkg/mod.py", line=1, blocking=True, text="A stray value.", quote=RULE),
         finding(file="src/pkg/mod.py", line=2, text="A note."),
     ]
     with_earlier(workspace, before)
     with_lines(workspace, {"src/pkg/mod.py": [[2, 2]]})
+    lines = json.loads((workspace / ".review" / "lines.json").read_text())
+    lines["whole_range"] = {"src/pkg/mod.py": [[1, 2]]}
+    (workspace / ".review" / "lines.json").write_text(json.dumps(lines))
+    meta = json.loads((workspace / ".review" / "meta.json").read_text())
+    meta["built"] = {"commit": "e" * 40, "ready": False, "run": None, "by": "pull request"}
+    (workspace / ".review" / "meta.json").write_text(json.dumps(meta))
     carrier = finding(
         file="src/pkg/mod.py", line=1, blocking=True, text="A stray value, still.", quote=RULE
     )
@@ -3903,10 +3910,11 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
             "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, still."
         ),
         f"   > {CORE_RULE}",
-        # A carrier keeps the judge's second answer: no lines decide it (step 3 of .github 0.6.0).
+        # A carrier's second answer is the whole range's lines', from the base to the head, though
+        # it takes no mark (fix round 1 of #199).
         (
-            "   Test of the quote: whole with its subject, yes. Written by the judged range, yes. "
-            "Names the case, yes."
+            "   Test of the quote: whole with its subject, yes. Written by the judged range, "
+            "yes, by its lines. Names the case, yes."
         ),
         f"The run before judged {earlier} and gave 1 finding:",
         (
