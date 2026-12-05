@@ -35,6 +35,8 @@ SHA = "c" * 40
 # The variable that shortens the waits between the gate's answers on a push (.github#179).
 WAIT_LIMIT = "RANGE_GATE_WAIT_SECONDS"
 OTHER_SHA = "d" * 40
+# The commit of a release tag of the repository (.github#166).
+TAG_SHA = "e" * 40
 MILESTONE = {"number": 5, "title": "sdk-usda-psd 0.5.0"}
 TITLE = "0.5.0 Step 3: The gate knows the merge that completes a package"
 CALL = 'python3 -I "$GITHUB_WORKSPACE/.sdk-gates/scripts/conventions.py" range-gate\n'
@@ -42,8 +44,10 @@ BASH = shutil.which("bash") or "bash"
 # A stub `gh`: it logs each call and answers it with the page of its kind that the call asks for,
 # from `answers.json` beside it. A GraphQL query is the milestone's issues or the pull request's
 # closing issues, its page the number of its cursor `c<n>`; a REST call is the pull requests of a
-# commit, its page the number after `page=`. A page the test gave none of fails the call, and a
-# page with `sleep` answers after that many seconds. The pull requests of a commit are read again
+# commit, its page the number after `page=`, or the tags of the repository, its page alike, or the
+# comparison of a tag with the commit, each call the next of `compare` (step 4 of .github 0.6.0,
+# .github#166). A page the test gave none of fails the call, and a page with `sleep` answers after
+# that many seconds. The pull requests of a commit are read again
 # where the gate asks again: each read after the first takes its pages from `later`, one list of
 # pages per read, and the last of them, or the first read's, answers every read after it.
 STUB = """\
@@ -63,18 +67,21 @@ for flag, value in zip(args, args[1:]):
         fields[key] = text
 if args[:1] != ["api"] or len(args) < 2:
     sys.exit("stub: no api call")
+logged = [json.loads(line) for line in (HERE / "calls").read_text().splitlines()]
 if args[1] == "graphql":
     kind = "closing" if "closingIssuesReferences" in fields.get("query", "") else "issues"
     cursor = fields.get("cursor", "")
     index = int(cursor[1:]) if cursor else 0
+elif "/compare/" in args[1]:
+    kind = "compare"
+    index = sum(1 for call in logged if "/compare/" in call[1]) - 1
 else:
-    kind = "pulls"
+    kind = "tags" if "/tags?" in args[1] else "pulls"
     index = int(args[1].rsplit("&page=", 1)[1]) - 1 if "&page=" in args[1] else 0
 answers = json.loads((HERE / "answers.json").read_text())
 pages = answers.get(kind, [])
 if kind == "pulls":
-    logged = [json.loads(line) for line in (HERE / "calls").read_text().splitlines()]
-    read = sum(1 for call in logged if call[1].endswith("&page=1")) - 1
+    read = sum(1 for call in logged if "/pulls?" in call[1] and call[1].endswith("&page=1")) - 1
     reads = [pages, *answers.get("later", [])]
     pages = reads[min(read, len(reads) - 1)]
 if index >= len(pages):
@@ -137,6 +144,11 @@ def issue(number: int, kind: str | None = "step", title: str | None = None) -> d
     }
 
 
+def tag(name: str, sha: str = TAG_SHA) -> dict:
+    """A tag of the repository as GitHub's REST answer gives it."""
+    return {"name": name, "commit": {"sha": sha, "url": "https://api.github.com/x"}}
+
+
 def closing(number: int, repo: str = REPO) -> dict:
     """A closing issue of the pull request as the GraphQL answer gives it."""
     return {"number": number, "repository": {"nameWithOwner": repo}}
@@ -183,7 +195,8 @@ class Gate:
         kinds = []
         for call in self.calls:
             if call[1] != "graphql":
-                kinds.append("pulls")
+                rest = "compare" if "/compare/" in call[1] else "pulls"
+                kinds.append("tags" if "/tags?" in call[1] else rest)
             else:
                 query = next(arg for arg in call if arg.startswith("query="))
                 kinds.append("closing" if "closingIssuesReferences" in query else "issues")
@@ -238,17 +251,22 @@ def run_gate(
     issues: list[dict] | None = None,
     closes: list[dict] | None = None,
     later: list[list[dict]] | None = None,
+    tags: list[dict] | None = None,
+    compare: list[dict] | None = None,
     more: dict[str, str] | None = None,
     **kwargs: str,
 ) -> Gate:
     """Run the step `Gate` as the runner's default shell runs it, in the workspace; `more`
     changes or adds to its environment, and `later` gives the pages of each read of the commit's
-    pull requests after the first."""
+    pull requests after the first. The repository carries the release tag `v0.4.0`, reachable
+    from the commit, unless `tags` and `compare` say otherwise (.github#166)."""
     answers = {
         "pulls": [ok([pull()])] if pulls is None else pulls,
         "issues": issue_pages([issue(12)]) if issues is None else issues,
         "closing": closing_pages([closing(12)]) if closes is None else closes,
         "later": later or [],
+        "tags": [ok([tag("v0.4.0")])] if tags is None else tags,
+        "compare": [ok({"status": "ahead"})] if compare is None else compare,
     }
     env = {**gate_env(tmp_path, answers=answers, **kwargs), **(more or {})}
     done = subprocess.run(
@@ -262,13 +280,16 @@ def run_gate(
     return Gate(done, tmp_path)
 
 
-def judged(gate: Gate, pr: str = "7") -> None:
-    assert (gate.code, gate.outputs) == (0, {"run": "true", "pr": pr}), gate.out
+def judged(gate: Gate, pr: str = "7", alone: str = "false") -> None:
+    """Judged; ``alone`` says whether no release tag is reachable, so that no later run cancels
+    this one (fix round 1 of #200)."""
+    outputs = {"run": "true", "pr": pr, "alone": alone}
+    assert (gate.code, gate.outputs) == (0, outputs), gate.out
     assert "range gate: the range is judged, since " in gate.out
 
 
 def not_judged(gate: Gate, pr: str = "7") -> None:
-    assert (gate.code, gate.outputs) == (0, {"run": "false", "pr": pr}), gate.out
+    assert (gate.code, gate.outputs) == (0, {"run": "false", "pr": pr, "alone": "false"}), gate.out
     assert "range gate: no run, since " in gate.out
 
 
@@ -297,7 +318,7 @@ def test_the_last_step_that_the_pull_request_closes_lets_the_range_be_judged(
         "range gate: the range is judged, since #7 closes the last open step #12 of the "
         "milestone `sdk-usda-psd 0.5.0`."
     )
-    assert gate.kinds() == ["pulls", "issues", "closing"]
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags", "compare"]
 
 
 def test_the_last_steps_that_the_pull_request_closes_are_named(tmp_path: Path) -> None:
@@ -338,7 +359,7 @@ def test_a_milestone_with_no_open_step_lets_the_range_be_judged(tmp_path: Path) 
     gate = run_gate(tmp_path, issues=issue_pages([issue(20, "gap"), issue(21, "change")]))
     judged(gate)
     assert "the milestone `sdk-usda-psd 0.5.0` of #7 has no open step." in gate.out
-    assert gate.kinds() == ["pulls", "issues"]
+    assert gate.kinds() == ["pulls", "issues", "tags", "compare"]
 
 
 def test_an_empty_milestone_lets_the_range_be_judged(tmp_path: Path) -> None:
@@ -413,7 +434,7 @@ def test_a_push_whose_first_answer_names_no_merge_is_decided_by_the_second(
         "range gate: the range is judged, since #7 closes the last open step #12 of the "
         "milestone `sdk-usda-psd 0.5.0`."
     )
-    assert gate.kinds() == ["pulls", "pulls", "issues", "closing"]
+    assert gate.kinds() == ["pulls", "pulls", "issues", "closing", "tags", "compare"]
 
 
 def test_a_push_named_by_a_later_answer_keeps_every_rule_of_the_first(tmp_path: Path) -> None:
@@ -490,7 +511,7 @@ def test_a_dispatch_always_lets_the_range_be_judged_and_names_the_pull_request(
         "range gate: the range is judged, since a dispatch always judges it; #7 merged the "
         f"commit {SHA[:7]}."
     )
-    assert gate.kinds() == ["pulls"]
+    assert gate.kinds() == ["pulls", "tags", "compare"]
 
 
 def test_a_dispatch_without_a_pull_request_lets_the_range_be_judged(tmp_path: Path) -> None:
@@ -506,7 +527,7 @@ def test_a_dispatch_without_a_pull_request_lets_the_range_be_judged(tmp_path: Pa
         "range gate: the range is judged, since a dispatch always judges it; no pull request's "
         f"merge made the commit {SHA[:7]}."
     )
-    assert gate.kinds() == ["pulls"]
+    assert gate.kinds() == ["pulls", "tags", "compare"]
 
 
 # --- the pages, the types and the closing issues -----------------------------------------
@@ -523,7 +544,8 @@ def test_a_milestone_of_more_than_one_page_is_read_to_its_end(tmp_path: Path) ->
     )
     not_judged(gate)
     assert "keeps the open step #260, which #7 does not close." in gate.out
-    assert gate.kinds() == ["pulls", "issues", "issues", "issues", "closing"]
+    # The step left open asks whether a release tag is reachable (.github#166).
+    assert gate.kinds() == ["pulls", "issues", "issues", "issues", "closing", "tags", "compare"]
     cursors = [
         next((arg for arg in call if arg.startswith("cursor=")), None) for call in gate.calls[1:4]
     ]
@@ -537,7 +559,7 @@ def test_the_closing_issues_of_more_than_one_page_are_read_to_their_end(tmp_path
         closes=closing_pages([closing(n) for n in range(200, 300)], [closing(13), closing(12)]),
     )
     judged(gate)
-    assert gate.kinds() == ["pulls", "issues", "closing", "closing"]
+    assert gate.kinds() == ["pulls", "issues", "closing", "closing", "tags", "compare"]
 
 
 def test_the_commits_pull_requests_of_more_than_one_page_are_read_on(tmp_path: Path) -> None:
@@ -984,6 +1006,7 @@ def test_the_gate_runs_where_the_sdk_cannot_be_imported(tmp_path: Path) -> None:
     """The runner's `python3` has no `anthropic`: the gate loads on the standard library."""
     answers = {"pulls": [ok([pull()])], "issues": issue_pages([issue(12)])}
     answers["closing"] = closing_pages([closing(12)])
+    answers["tags"] = [ok([])]
     env = gate_env(tmp_path, answers=answers)
     script = f"{env['GITHUB_WORKSPACE']}/.sdk-gates/scripts/conventions.py"
     done = subprocess.run(
@@ -995,4 +1018,182 @@ def test_the_gate_runs_where_the_sdk_cannot_be_imported(tmp_path: Path) -> None:
     )
     assert (done.returncode, done.stderr) == (0, "")
     # `run` is written last, after the sentence and `pr` (finding 3 of the review of .github#130).
-    assert (tmp_path / "output.txt").read_text() == "pr=7\nrun=true\n"
+    assert (tmp_path / "output.txt").read_text() == "pr=7\nalone=true\nrun=true\n"
+
+
+# --- a repository without a release tag (step 4 of .github 0.6.0, .github#166) -----------------
+
+# A merge that leaves a step open, the case that the tags decide.
+LEFT_OPEN = {"issues": issue_pages([issue(12), issue(13)]), "closes": closing_pages([closing(12)])}
+UNTAGGED = (
+    "range gate: the range is judged, since no release tag is reachable from the commit "
+    "ccccccc, so #7 is judged on its own change though the milestone `sdk-usda-psd 0.5.0` keeps "
+    "the open step #13."
+)
+
+
+def test_a_merge_that_leaves_a_step_open_without_a_release_tag_is_judged(tmp_path: Path) -> None:
+    """Every merged step of a package in a repository without a release tag is judged by one run,
+    its own pull request's change against its first parent, as the last step's merge is by
+    .github#138: a package that never releases is judged whole too."""
+    gate = run_gate(tmp_path, tags=[ok([])], **LEFT_OPEN)
+    judged(gate, alone="true")
+    assert one_sentence(gate) == UNTAGGED
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags"]
+    assert gate.calls[-1] == ["api", f"repos/{REPO}/tags?per_page=100&page=1"]
+
+
+def test_a_merge_that_leaves_a_step_open_after_a_reachable_tag_is_not_judged(
+    tmp_path: Path,
+) -> None:
+    """With a release tag reachable from the commit, a step left holds the range as before."""
+    gate = run_gate(tmp_path, **LEFT_OPEN)
+    not_judged(gate)
+    assert one_sentence(gate) == (
+        "range gate: no run, since the milestone `sdk-usda-psd 0.5.0` keeps the open step #13, "
+        "which #7 does not close."
+    )
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags", "compare"]
+    assert gate.calls[-1] == ["api", f"repos/{REPO}/compare/{TAG_SHA}...{SHA}?per_page=1"]
+
+
+@pytest.mark.parametrize("status", ["behind", "diverged"])
+def test_a_tag_that_the_commit_does_not_reach_counts_for_nothing(
+    tmp_path: Path, status: str
+) -> None:
+    """A tag on a branch that the default branch never merged is not reachable from the commit,
+    as `git describe` of the job `range` does not reach it."""
+    gate = run_gate(tmp_path, compare=[ok({"status": status})], **LEFT_OPEN)
+    judged(gate, alone="true")
+    assert one_sentence(gate) == UNTAGGED
+
+
+def test_the_highest_release_tag_is_compared_first_and_one_reachable_decides(
+    tmp_path: Path,
+) -> None:
+    """The tags highest first, a tag that is no release's left out: the first that the commit
+    reaches holds the range, and no later tag is compared."""
+    tags = [
+        ok([tag("v0.9.0", "1" * 40), tag("other", "2" * 40), tag("v0.10.0", "3" * 40)]),
+    ]
+    compare = [ok({"status": "diverged"}), ok({"status": "identical"})]
+    gate = run_gate(tmp_path, tags=tags, compare=compare, **LEFT_OPEN)
+    not_judged(gate)
+    compared = [call[1] for call in gate.calls if "/compare/" in call[1]]
+    assert compared == [
+        f"repos/{REPO}/compare/{'3' * 40}...{SHA}?per_page=1",
+        f"repos/{REPO}/compare/{'1' * 40}...{SHA}?per_page=1",
+    ]
+
+
+def test_a_tag_on_the_commit_itself_is_reachable_without_a_comparison(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, tags=[ok([tag("v0.4.0", SHA)])], **LEFT_OPEN)
+    not_judged(gate)
+    assert "compare" not in gate.kinds()
+
+
+def test_tags_of_another_form_count_for_nothing(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, tags=[ok([tag("release-1"), tag("0.4.0")])], **LEFT_OPEN)
+    judged(gate, alone="true")
+    assert "compare" not in gate.kinds()
+
+
+def test_the_tags_of_more_than_one_page_are_read_on(tmp_path: Path) -> None:
+    first = [tag(f"x{number}", "4" * 40) for number in range(100)]
+    gate = run_gate(tmp_path, tags=[ok(first), ok([tag("v0.4.0")])], **LEFT_OPEN)
+    not_judged(gate)
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags", "tags", "compare"]
+
+
+@pytest.mark.parametrize("error", list(FAILURES))
+def test_an_error_reading_the_tags_fails_closed(tmp_path: Path, error: str) -> None:
+    gate = run_gate(tmp_path, tags=[FAILURES[error]], **LEFT_OPEN)
+    failed(gate, "the tags of the repository", error)
+
+
+@pytest.mark.parametrize("error", list(FAILURES))
+def test_an_error_comparing_a_tag_fails_closed(tmp_path: Path, error: str) -> None:
+    gate = run_gate(tmp_path, compare=[FAILURES[error]], **LEFT_OPEN)
+    failed(gate, "the comparison of the tag v0.4.0 with the commit", error)
+
+
+@pytest.mark.parametrize(
+    ("tags", "compare"),
+    [
+        ([ok({"name": "v0.4.0"})], None),
+        ([ok([{"name": "v0.4.0", "commit": {"sha": "short"}}])], None),
+        ([ok([tag("v0.4.0")])], [ok({"message": "no status"})]),
+    ],
+    ids=["an object for the list of tags", "a tag without its commit", "no status"],
+)
+def test_an_answer_of_another_shape_about_the_tags_fails_closed(
+    tmp_path: Path, tags: list[dict], compare: list[dict] | None
+) -> None:
+    gate = run_gate(tmp_path, tags=tags, compare=compare, **LEFT_OPEN)
+    call = (
+        "the tags of the repository"
+        if compare is None
+        else ("the comparison of the tag v0.4.0 with the commit")
+    )
+    failed(gate, call, "an answer of another shape")
+
+
+# --- a run that no later run cancels (fix round 1 of #200) ------------------------------------
+
+
+def test_the_last_merge_without_a_release_tag_is_judged_alone(tmp_path: Path) -> None:
+    """Without a release tag each run judges its own merge, so the gate says so for the run's
+    group, where a newer run never cancels it: the tags are read once the range is judged."""
+    gate = run_gate(tmp_path, tags=[ok([])])
+    judged(gate, alone="true")
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags"]
+
+
+def test_a_dispatch_without_a_release_tag_is_judged_alone(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, event="workflow_dispatch", tags=[ok([])])
+    judged(gate, alone="true")
+    assert gate.kinds() == ["pulls", "tags"]
+
+
+def test_a_merge_that_leaves_a_step_open_reads_the_tags_once(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, tags=[ok([])], **LEFT_OPEN)
+    judged(gate, alone="true")
+    assert gate.kinds().count("tags") == 1
+
+
+def test_a_run_not_judged_reads_no_tag_for_its_group(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, pulls=[ok([pull(milestone=None)])])
+    not_judged(gate)
+    assert gate.kinds() == ["pulls"]
+
+
+@pytest.mark.parametrize("error", list(FAILURES))
+def test_an_error_reading_the_tags_of_a_judged_range_fails_closed(
+    tmp_path: Path, error: str
+) -> None:
+    gate = run_gate(tmp_path, tags=[FAILURES[error]])
+    failed(gate, "the tags of the repository", error)
+    assert gate.outputs.get("alone") == "false"
+
+
+# --- a tag on another history (fix round 1 of #200) ---------------------------------------------
+
+NO_COMMON_ANCESTOR = {"exit": 1, "stderr": "gh: No common ancestor between e and c (HTTP 404)\n"}
+
+
+def test_a_tag_on_another_history_is_not_reachable(tmp_path: Path) -> None:
+    """GitHub answers the comparison of two commits without a common ancestor with a 404, after
+    its read of the tags showed that the token reads the repository: no tag is reachable, as
+    `git describe` of the job `range` finds none, and the gate ends green."""
+    gate = run_gate(tmp_path, compare=[NO_COMMON_ANCESTOR], **LEFT_OPEN)
+    judged(gate, alone="true")
+    assert one_sentence(gate) == UNTAGGED
+
+
+def test_after_a_tag_on_another_history_the_next_tag_is_compared(tmp_path: Path) -> None:
+    tags = [ok([tag("v0.9.0", "1" * 40), tag("v0.4.0", "3" * 40)])]
+    gate = run_gate(
+        tmp_path, tags=tags, compare=[NO_COMMON_ANCESTOR, ok({"status": "ahead"})], **LEFT_OPEN
+    )
+    not_judged(gate)
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags", "compare", "compare"]

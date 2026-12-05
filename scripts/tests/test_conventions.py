@@ -391,11 +391,13 @@ def test_a_release_pr_is_named_with_its_range(workspace: Path) -> None:
     assert "version" not in text.split(" The range ", 1)[0]
     assert fr.system_prompt(material, fr.MAX_TURNS) == plain
 
-    meta.update(since=BASE, tag=None)
+    # A first release: every commit from the first one (step 4 of .github 0.6.0, .github#177).
+    meta.update(since=None, tag=None, root="f" * 40)
     meta_file.write_text(json.dumps(meta))
     text = fr.first_message(fr.load_material(workspace, workspace / ".review"))["content"]
     assert text.startswith(f"Review the release pull request {REPO}#11:")
-    assert "no release tag is reachable from the base" in text
+    assert "No release tag is reachable from the base, so this is a first release" in text
+    assert f"from the first commit {'f' * 40}" in text
 
     # The version the title or the head's pyproject.toml names (.github#47).
     for tag in ("v0.6.3", None):
@@ -405,7 +407,7 @@ def test_a_release_pr_is_named_with_its_range(workspace: Path) -> None:
         text = fr.first_message(material)["content"]
         assert text.startswith(
             f"Review the release pull request {REPO}#11: base {BASE}, head {HEAD}. It releases "
-            "version 0.6.4. The range is "
+            "version 0.6.4. " + ("The range is " if tag else "No release tag is reachable ")
         )
         assert fr.system_prompt(material, fr.MAX_TURNS) == plain
 
@@ -1875,8 +1877,9 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     no other-pyproject.toml), and `api repos/…/contents/…?ref=<ref>` at-<ref>.md, else
     DOCUMENT, or a 404 (api-fail, or missing-<ref>), or fail-<ref>'s error. Where `private`
     holds a token, every `api repos/…` call with another GH_TOKEN is a 404 first, as GitHub
-    answers for a private repository. Each call's GH_TOKEN goes to tokens, a line per call,
-    and a call that sees DOCUMENTS_READ_TOKEN in its environment to leaked."""
+    answers for a private repository. `api graphql` prints milestone.json, else fails. Each
+    call's GH_TOKEN goes to tokens, a line per call, and a call that sees DOCUMENTS_READ_TOKEN in
+    its environment to leaked."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "pr.json").write_text(PR_JSON)
@@ -1903,6 +1906,7 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         'if [ -f "$here/api-fail" ] || [ ! -f "$here/other-pyproject.toml" ]; then '
         f'{not_found} fi; cat "$here/other-pyproject.toml" ;;\n'
         '  "api repos/"*"/check-runs?"*) echo \'{"total_count": 0, "check_runs": []}\' ;;\n'
+        '  "api graphql "*) cat "$here/milestone.json" ;;\n'
         '  "api repos/"*"/git/trees/"*) [ -f "$here/tree.json" ] && '
         f'{{ cat "$here/tree.json"; exit 0; }}; {not_found} ;;\n'
         f'  "api repos/"*) [ -f "$here/api-fail" ] && {{ {not_found} }}; ref=${{2##*ref=}}; '
@@ -2889,23 +2893,30 @@ def test_a_release_pr_judges_the_range_from_the_last_tag(
     assert actions["output"].read_text() == "review=true\n"
 
 
-def test_a_release_pr_without_a_tag_judges_its_own_diff(
+def test_a_release_pr_without_a_tag_judges_every_commit_from_the_first_one(
     tmp_path: Path, fake_gh: Path, actions: dict[str, Path]
 ) -> None:
-    ws, _first, base, head = make_release_checkout(tmp_path, tag=None)
+    """A first release ships every commit since the first, as a later one ships every commit
+    since its tag (step 4 of .github 0.6.0, .github#177), where its milestone holds no merge."""
+    ws, first, base, head = make_release_checkout(tmp_path, tag=None)
+    pulls = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    milestone = {"data": {"repository": {"pullRequest": {"milestone": {"pullRequests": pulls}}}}}
+    (fake_gh / "milestone.json").write_text(json.dumps(milestone))
     assert prepare(REPO, ws, base, head, "--release") == 0
     review = ws / ".review"
     diff = (review / "diff.patch").read_text()
-    assert "VALUE = 2" not in diff
+    assert "+VALUE = 2" in diff
     assert "CHANGELOG.md" in diff
-    assert "feat: shipped since the tag" not in (review / "log.txt").read_text()
+    log = (review / "log.txt").read_text()
+    assert "feat: shipped since the tag" in log
+    assert "\n\nbase\n" in log
     meta = json.loads((review / "meta.json").read_text())
     assert meta["release"] is True
     assert meta["tag"] is None
-    assert meta["since"] == base
+    assert (meta["since"], meta["root"]) == (None, first)
     assert actions["summary"].read_text().splitlines()[0] == (
-        "conventions: a release PR without a release tag reachable from the base; the review "
-        "judges the PR's own diff"
+        "conventions: a first release: no release tag is reachable from the base, so the review "
+        f"judges every commit from the first commit {first} to the head"
     )
 
 

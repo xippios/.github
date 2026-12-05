@@ -163,10 +163,11 @@ def test_the_gate_narrows_its_permissions_to_its_reads() -> None:
     }
 
 
-def test_the_gate_hands_its_two_outputs_to_the_jobs_after_it() -> None:
+def test_the_gate_hands_its_three_outputs_to_the_jobs_after_it() -> None:
     assert gate()["outputs"] == {
         "run": "${{ steps.gate.outputs.run }}",
         "pr": "${{ steps.gate.outputs.pr }}",
+        "alone": "${{ steps.gate.outputs.alone }}",
     }
 
 
@@ -342,8 +343,13 @@ def test_the_range_times_out_as_the_review_and_cancels_the_older_run_of_its_ref(
     review_job = REVIEW_TEXT.split("\n  conventions:\n", 1)[1]
     review_timeout = re.search(r"^    timeout-minutes: ([0-9]+)$", review_job, re.M)
     assert job["timeout-minutes"] == review_timeout.group(1) == "45"
+    # Without a release tag each run judges its own merge, so its group holds the commit and no
+    # newer run of another commit cancels it (fix round 1 of #200).
     assert job["concurrency"] == {
-        "group": "conventions-range-${{ github.repository }}-${{ github.ref }}",
+        "group": (
+            "conventions-range-${{ github.repository }}-${{ github.ref }}${{ "
+            "needs.gate.outputs.alone == 'true' && format('-{0}', github.sha) || '' }}"
+        ),
         "cancel-in-progress": "true",
     }
 
@@ -738,7 +744,7 @@ def test_the_readme_says_what_the_gate_decides_case_by_case() -> None:
             "the gate ends with its line a minute before the job's timeout"
         ),
         # The order of the outputs (finding 3 of the review of .github#130).
-        "`run` is written last, after the sentence and `pr`",
+        "`run` is written last, after the sentence, `pr` and `alone`",
     ):
         assert text in flat, text
     # No record that a reader of this public repository cannot open.
