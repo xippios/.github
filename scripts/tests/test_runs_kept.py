@@ -212,6 +212,16 @@ def test_a_refused_verdict_writes_one_line_that_names_its_check(
     assert answer["is_error"] is True
 
 
+def test_a_verdict_taken_at_once_writes_no_line_of_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """As before the step: a verdict that no check refuses costs one call and no line."""
+    client = FakeClient([message([call_of("ready", [])])])
+    monkeypatch.setattr(fr, "make_client", lambda *key: client)
+    assert fr.run_review(["key"], material_of(tmp_path)).verdict == "ready"
+    assert "refused" not in capsys.readouterr().err
+
+
 # --- a finding carried in its own words is stated once (.github#145) -------------------------
 
 
