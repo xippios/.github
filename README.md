@@ -467,10 +467,17 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     commit it built on. A finding that carries, as open, one of the run before takes no mark
     (above), but its `written` answers for the whole judged range of the pull request or the
     release, the part that the run before judged included, and the lines of that whole range
-    decide it, so the same finding on the same line answers alike on every run that gives or
-    carries it. `lines.json` holds them under `whole_range` where the run builds on an earlier
+    decide it. `lines.json` holds them under `whole_range` where the run builds on an earlier
     one, from the diff of the whole range that the checkout already holds, since the run walked
-    its history to find the commit it built on. The script refuses a verdict whose finding quotes a sentence
+    its history to find the commit it built on. Where both runs build on none, a finding and its
+    carrier on the same line answer alike. Where the run that gives a finding builds on an
+    earlier one and its line was written up to the commit it built on, the finding does not
+    block there and blocks once carried, so the line under the quote names the lines that
+    answered: "Test of the quote: whole with its subject, yes. Written by the judged range, no,
+    by the lines after the commit built on. Names the case, yes." for a new finding of such a
+    run, and "Test of the quote: whole with its subject, yes. Written by the judged range, yes,
+    by the lines of the whole range, the part judged before included. Names the case, yes." for
+    a carrier there. The script refuses a verdict whose finding quotes a sentence
     without the three answers, as it refuses a malformed verdict, and makes no second call of the
     judge. A finding that quotes no sentence, a red `ci` among them where the judge quotes none,
     records no answers and blocks as the rule of the quote says (above): it does not block, but

@@ -333,6 +333,16 @@ LINES_WRITTEN = "lines_written"
 # `written` of a finding that the run carries (fix round 1 of #199). Left out where the run builds
 # on none, whose lines are the whole range's.
 WHOLE_RANGE = "whole_range"
+# Which lines answered `written` on a run that builds on an earlier one, recorded beside
+# `lines_written` and named by the comment's line under the quote (fix round 2 of #199): those
+# after the commit built on for a new finding, those of the whole range for a carrier.
+LINES_FROM = "lines_from"
+AFTER_BUILT = "after the commit built on"
+WHOLE_LINES = "whole range"
+LINES_NAMED = {
+    AFTER_BUILT: "the lines after the commit built on",
+    WHOLE_LINES: "the lines of the whole range, the part judged before included",
+}
 # The comment's line of the test, under the quote of a finding that quotes a sentence.
 TEST_LINE = (
     "Test of the quote: whole with its subject, {whole}. Written by the judged range, {written}. "
@@ -2467,12 +2477,8 @@ def prepare_range(
     whole: tuple[str, ...] | None = None
     if built is not None:
         # The whole judged range, which the lines of a carried finding speak of (fix round 1 of
-        # #199): from the tag or the first parent, or for a commit with no parent its own change.
-        if since is None:
-            empty = _git(workspace, "hash-object", "-t", "tree", os.devnull).decode().strip()
-            whole = (empty, commit)
-        else:
-            whole = (f"{since}...{commit}",)
+        # #199): from the tag, since a range builds on a run only where it starts at one.
+        whole = (f"{since}...{commit}",)
         since = built.commit
         diff, log = (f"{since}...{commit}",), (f"{since}..{commit}",)
         _notice(built_notice(built, f"the commit {commit}"), summary)
@@ -3221,8 +3227,10 @@ def tested(args: Mapping[str, object], material: Material, sandbox: Sandbox) -> 
     takes no mark (``settled``), but its second answer speaks of the whole judged range, so the
     lines of that range decide it too (fix round 1 of #199): ``lines`` where the run builds on
     none, and ``whole_range`` where it builds on an earlier run, whose ``lines`` stop at the
-    commit it built on. A finding that quotes none keeps the judge's ``blocking`` and records no
-    test: the rule of the quote takes it then.
+    commit it built on. On such a run ``lines_from`` records which lines answered, so the
+    comment names them: a new finding there that the part before that commit wrote does not
+    block, and blocks once carried (fix round 2 of #199). A finding that quotes none keeps the
+    judge's ``blocking`` and records no test: the rule of the quote takes it then.
     """
     carried = open_carriers(args)
     whole = material if material.built is None else replace(material, lines=material.whole_range)
@@ -3238,6 +3246,8 @@ def tested(args: Mapping[str, object], material: Material, sandbox: Sandbox) -> 
             item[QUOTE_TEST] = answers
             if by_lines is not None:
                 item[LINES_WRITTEN] = written = by_lines
+                if material.built is not None:
+                    item[LINES_FROM] = WHOLE_LINES if number in carried else AFTER_BUILT
             item["blocking"] = answers["whole"] and written and answers["named"]
         findings.append(item)
     return {**args, "findings": findings}
@@ -3247,7 +3257,8 @@ def quote_test_line(finding: Mapping[str, object]) -> str | None:
     """The comment's line of the fixed test under a finding that quotes a sentence, or None.
 
     It gives the three answers, the second as the lines gave it where they decided it, and the
-    judge's answer beside it where the two differ.
+    judge's answer beside it where the two differ. On a run that builds on an earlier one it
+    names the lines that answered, after the commit built on or of the whole range.
     """
     test = finding.get(QUOTE_TEST)
     if not (
@@ -3258,7 +3269,8 @@ def quote_test_line(finding: Mapping[str, object]) -> str | None:
     written = word[test["written"]]
     by_lines = finding.get(LINES_WRITTEN)
     if isinstance(by_lines, bool):
-        written = f"{word[by_lines]}, by its lines"
+        lines = LINES_NAMED.get(str(finding.get(LINES_FROM)), "its lines")
+        written = f"{word[by_lines]}, by {lines}"
         if by_lines is not test["written"]:
             written += f", though the judge answered {word[test['written']]}"
     return TEST_LINE.format(whole=word[test["whole"]], written=written, named=word[test["named"]])
