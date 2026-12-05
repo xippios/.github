@@ -36,10 +36,12 @@ from test_built_on import (
     make_release,
     merge,
     meta_of,
+    pr_comment,
     prepare,
     pull_request,
     range_prepare,
 )
+from test_first_release import first_release_body, make_first_release, package_pages
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -253,6 +255,92 @@ def test_a_release_of_no_known_version_takes_no_tag_of_its_own_commits(
     diff = (ws / ".review" / "diff.patch").read_text()
     for text in ("+ONE = 1", "+TWO = 2", "+THREE = 3"):
         assert text in diff, text
+
+
+# --- what stood before this step, held now that the tag is read from the head -------------------
+
+
+def test_the_patchs_tag_is_the_nearest_by_the_count_of_commits_on_a_line_merged_back(
+    tmp_path: Path,
+) -> None:
+    """The case of the row on the history of `make_merged_back`: counted in the commits of the
+    head that a tag does not reach, the patch's tag is the nearest and the release's is not, so
+    the tests above prove that the check takes the highest and not the nearest. The count is
+    git's `rev-list --count`, which every git gives alike, and not `git describe`'s choice, which
+    weighs commit dates and parts between versions of git on this history."""
+    ws, shas = make_merged_back(tmp_path)
+    after = {
+        tag: int(git(ws, "rev-list", "--count", f"{tag}..{shas['m4']}"))
+        for tag in ("v0.1.0", "v0.1.1", "v0.2.0")
+    }
+    assert after == {"v0.1.0": 9, "v0.1.1": 4, "v0.2.0": 8}
+    assert min(after, key=after.__getitem__) == "v0.1.1"
+    assert fr.last_release_tag(ws, shas["m4"]) == "v0.2.0"
+
+
+def test_a_tag_of_the_release_on_its_own_head_is_not_where_its_range_starts(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """v0.2.0 pushed early on the release pull request's head: the tag is an ancestor of the head,
+    and only the version's ceiling keeps the range from starting, and ending, at the head."""
+    ws, shas = make_release(tmp_path)
+    git(ws, "tag", "v0.2.0", shas["head"])
+    gh(answers(view=pull_request([])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["tag"], meta["since"], meta["version"]) == ("v0.1.0", shas["first"], "0.2.0")
+    assert "+THREE = 3" in (ws / ".review" / "diff.patch").read_text()
+
+
+def test_a_release_of_a_known_version_reads_its_tag_from_the_head(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """Fix round 2 of #203 reads the base's line only where the run knows no version: with the
+    title "0.3.0 Release", v0.2.0 on the first of the release branch's two commits is below the
+    version and reachable from the head, so the range starts there, as coordinate's review finds
+    it, and not at v0.1.0 of the base's line."""
+    ws, shas = make_release(tmp_path, rounds=2)
+    git(ws, "tag", "v0.2.0", shas["rel1"])
+    gh(answers(view=pull_request([], title="0.3.0 Release")))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["tag"], meta["since"], meta["version"]) == ("v0.2.0", shas["rel1"], "0.3.0")
+
+
+def test_a_release_of_no_known_version_after_a_line_merged_back_starts_at_the_highest_tag(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """The row's case where the run knows no version: the release pull request on the line merged
+    back, whose title and head name none, reads the base's line, `m4`, by the highest rule, and
+    starts at v0.2.0 as with the version 0.3.0, not at the patch's v0.1.1."""
+    ws, shas = make_merged_back(tmp_path)
+    git(ws, "checkout", "-q", "-b", "release", shas["m4"])
+    shas["head"] = commit(ws, {"CHANGELOG.md": "## [0.3.0]\n\n- Three.\n"}, "release: 0.3.0")
+    git(ws, "checkout", "-q", "--detach", shas["head"])
+    gh(answers(view=pull_request([], title="Ship the package")))
+    assert prepare(ws, shas["m4"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["tag"], meta["since"], meta["version"]) == ("v0.2.0", shas["r2"], None)
+
+
+def test_a_first_release_builds_on_a_comment_that_step_4_wrote(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """The comment's visible `Judged:` line says the head now, and its hidden line is as step 4
+    wrote it: a later push builds on a comment of step 4's words as on one of this step's."""
+    ws, shas = make_first_release(tmp_path, rounds=2)
+    body = first_release_body(shas["rel1"], shas["first"], "ready", [])
+    now = "since no release tag before this release is reachable from the head"
+    assert now in body
+    before = body.replace(now, "since no release tag is reachable from the base")
+    gh(answers(view=pull_request([pr_comment(before)]), milestone_pulls=package_pages([])))
+    assert prepare(ws, shas["m2"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["built"]["commit"], meta["since"], meta["root"]) == (
+        shas["rel1"],
+        shas["rel1"],
+        shas["first"],
+    )
 
 
 # --- one function for the gate and the checkout (.github#133) ------------------------------------
