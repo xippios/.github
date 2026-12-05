@@ -5,6 +5,7 @@ test needs a key or the network. ``gh`` is a fake on PATH that writes fixed JSON
 document of another repository as ``gh api`` would.
 """
 
+import hashlib
 import json
 import os
 import signal
@@ -1996,6 +1997,14 @@ def test_prepare_writes_the_review_material(
         "unread": None,
         # The default branch holds no commit of a pull request's own range (step 6.3).
         "own": None,
+        # What it judges, which its comment records for the run of an edit (fix round 1 of #204).
+        "judged": {
+            "base": base,
+            "release": False,
+            "version": None,
+            "title": hashlib.sha256(b"feat: the change").hexdigest(),
+            "description": hashlib.sha256(b"Body.").hexdigest(),
+        },
     }
     calls = (fake_gh / "calls").read_text().splitlines()
     assert calls == [
@@ -3169,7 +3178,7 @@ def test_dry_run_judges_a_pr_labeled_release_as_the_workflow(
     out_file = tmp_path / "dry.json"
     assert fr.main(["dry-run", "--repo", REPO, "--pr", "7", "--out", str(out_file)]) == 0
     calls = (fake_gh / "calls").read_text().splitlines()
-    assert calls[0] == f"pr view 7 --repo {REPO} --json baseRefOid,headRefOid,title,labels"
+    assert calls[0] == f"pr view 7 --repo {REPO} --json baseRefOid,headRefOid,title,labels,state"
     first = client.messages.requests[0]["messages"][0]["content"]
     assert first.startswith(f"Review the release pull request {REPO}#7:") is release
     assert ("It releases version 0.2.0." in first) is release

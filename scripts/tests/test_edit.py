@@ -13,6 +13,7 @@ merge no longer takes the range's comment for the pull request's own (.github#14
 The tests run the script's commands on real temporary git repositories, with the stub `gh`
 (stub_gh.py) and a fake client; no test needs a key or the network."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,15 +23,19 @@ import pytest
 import stub_gh
 from test_built_on import (
     LABELS,
+    RELEASE_TITLE,
     REPO,
     answers,
+    commit,
     git,
+    make_line,
     make_release,
     meta_of,
     pr_body,
     pr_comment,
     prepare,
     pull_request,
+    range_body,
     summary_of,
 )
 from test_conventions_workflow import gate_env, run_step
@@ -128,7 +133,8 @@ def edited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return play
 
 
-BODY = {"body": {"from": "The description before."}}
+BEFORE = "The description before."
+BODY = {"body": {"from": BEFORE}}
 REVIEW_FILES = {
     "documents",
     "documents.json",
@@ -139,10 +145,49 @@ REVIEW_FILES = {
 }
 
 
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def record(
+    base: str,
+    *,
+    title: str = RELEASE_TITLE,
+    body: str = "Body.",
+    release: bool = True,
+    version: str | None = "0.2.0",
+) -> dict:
+    """What a run of the pull request judged, as its comment's hidden line records it (fix round
+    1 of #204); the title and the description of `pull_request` by default."""
+    return {
+        "base": base,
+        "release": release,
+        "version": version,
+        "title": digest(title),
+        "description": digest(body),
+    }
+
+
+def recorded(body: str, judged: dict) -> dict:
+    """The check's comment ``body``, its hidden line recording ``judged``, as `gh` gives it."""
+    lines = body.rstrip("\n").split("\n")
+    run = json.loads(fr.RUN_LINE.fullmatch(lines[-1]).group(1))
+    text = json.dumps({**run, "judged": judged}, ensure_ascii=True, separators=(",", ":"))
+    text = text.replace("<", "\\u003c").replace(">", "\\u003e")
+    return pr_comment("\n".join([*lines[:-1], f"<!-- conventions-run: {text} -->"]) + "\n")
+
+
+def run_of(body: str) -> dict:
+    """The run that the hidden line of the check's comment ``body`` carries."""
+    return json.loads(fr.RUN_LINE.search(body).group(1))
+
+
 def described(tmp_path: Path, gh, edited, findings: list[dict], verdict: str = "not ready"):
-    """A release pull request whose check's comment judged its head, and an edit of its body."""
+    """A release pull request whose check's comment judged its head and the description before,
+    and an edit of its body."""
     ws, shas = make_release(tmp_path)
-    bin_dir = gh(answers(view=pull_request([pr_comment(pr_body(shas["head"], verdict, findings))])))
+    comment = recorded(pr_body(shas["head"], verdict, findings), record(shas["m3"], body=BEFORE))
+    bin_dir = gh(answers(view=pull_request([comment])))
     edited(BODY)
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     return ws, shas, bin_dir
@@ -185,9 +230,10 @@ def test_an_edit_of_the_description_at_a_judged_head_judges_the_description_alon
     assert [item["text"] for item in earlier["findings"]] == ["Three departs.", DESCRIBED["text"]]
     summary = " ".join(summary_of(actions))
     assert (
-        "conventions: an edit of the description at the head that the run before judged: the "
-        "review judges the description alone, and the findings of that run that the edit did not "
-        "touch stand as it gave them"
+        "conventions: an edit of the description at the head that the run before judged, with the "
+        "base and the kind that it judged: the review judges the description alone, since the "
+        "description is not what that run judged, and the findings of that run that the edit did "
+        "not touch stand as it gave them"
     ) in summary
     # No run of the line is read: the range is not judged again.
     assert not [call for call in stub_gh.calls(bin_dir) if "check-runs" in " ".join(call)]
@@ -195,10 +241,10 @@ def test_an_edit_of_the_description_at_a_judged_head_judges_the_description_alon
 
 
 @pytest.mark.parametrize(
-    ("title", "before", "labels"),
+    ("title", "before", "labels", "version"),
     [
-        ("0.2.0 Release", " 0.2.0 Release ", ()),
-        ("Ship the next version", "Ship it", ("release",)),
+        ("0.2.0 Release", " 0.2.0 Release ", (), "0.2.0"),
+        ("Ship the next version", "Ship it", ("release",), None),
     ],
 )
 def test_an_edit_of_the_title_alone_on_a_release_pr_lets_the_verdict_stand(
@@ -211,19 +257,22 @@ def test_an_edit_of_the_title_alone_on_a_release_pr_lets_the_verdict_stand(
     title: str,
     before: str,
     labels: tuple[str, ...],
+    version: str | None,
 ) -> None:
     """No model call: the review gives the verdict and the findings that the comment gives on
     this head, and the Verdict step decides the check by them and posts nothing."""
     ws, shas = make_release(tmp_path)
-    comment = pr_comment(pr_body(shas["head"], "not ready", [RANGE, DESCRIBED]))
+    judged = record(shas["m3"], title=before, version=version)
+    comment = recorded(pr_body(shas["head"], "not ready", [RANGE, DESCRIBED]), judged)
     bin_dir = gh(answers(view=pull_request([comment], title=title)))
     edited({"title": {"from": before}}, title=title, labels=labels)
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     assert meta_of(ws)["edit"]["case"] == "stands"
     assert not (ws / ".review" / "diff.patch").exists()
     assert (
-        "conventions: an edit of the title at the head that the run before judged, on a release "
-        "pull request before and after: no review, and that run's verdict, not ready, stands"
+        "conventions: an edit of the title at the head that the run before judged, with the base, "
+        "the kind and the description that it judged: no review, and that run's verdict, not "
+        "ready, stands"
     ) in " ".join(summary_of(actions))
     client = api()
     code, verdict = review_of(ws, tmp_path)
@@ -244,26 +293,34 @@ def test_an_edit_of_the_title_alone_on_a_release_pr_lets_the_verdict_stand(
     ) in " ".join(summary_of(actions))
 
 
+PUSH = "which the review judges as a push does"
+# What changed, the run before's record where it is not the pull request's now, and why (fix round
+# 1 of #204): an earlier base is an edit of the base whose run an edit of the description canceled.
 PUSHES = {
     "base": (
         {"base": {"ref": {"from": "release-0.1"}, "sha": {"from": "a" * 40}}},
-        "0.2.0 Release",
-        "an edit of the base, which the review judges as a push does: the base changed",
+        {},
+        f"an edit of the base, {PUSH}: the base is not the one that the run before judged",
+    ),
+    "an earlier base": (
+        BODY,
+        {"base": "m2", "body": BEFORE},
+        f"an edit of the description, {PUSH}: the base is not the one that the run before judged",
     ),
     "release": (
         {"title": {"from": "feat: the next version"}},
-        "0.2.0 Release",
+        {"title": "feat: the next version", "release": False, "version": None},
         (
-            "an edit of the title, which the review judges as a push does: the title makes or "
-            "unmakes a release pull request"
+            f"an edit of the title, {PUSH}: the pull request is a release where the run before "
+            "judged none, or none where it judged one"
         ),
     ),
     "version": (
         {"title": {"from": "0.1.9 Release"}},
-        "0.2.0 Release",
+        {"title": "0.1.9 Release", "version": "0.1.9"},
         (
-            "an edit of the title, which the review judges as a push does: the title changes the "
-            "version of the release, which sets where its range starts"
+            f"an edit of the title, {PUSH}: the version of the release is not the one that the "
+            "run before judged, and it sets where the range starts"
         ),
     ),
 }
@@ -273,15 +330,107 @@ PUSHES = {
 def test_an_edit_of_the_base_or_of_what_a_release_is_judges_as_a_push(
     tmp_path: Path, gh, actions, edited, case: str
 ) -> None:
-    changes, title, why = PUSHES[case]
+    changes, given, why = PUSHES[case]
     ws, shas = make_release(tmp_path)
-    comment = pr_comment(pr_body(shas["head"], "not ready", [RANGE]))
-    gh(answers(view=pull_request([comment], title=title)))
-    edited(changes, title=title)
+    fields = {key: value for key, value in given.items() if key != "base"}
+    judged = record(shas[given.get("base", "m3")], **fields)
+    gh(answers(view=pull_request([recorded(pr_body(shas["head"], "not ready", [RANGE]), judged)])))
+    edited(changes)
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     assert "edit" not in meta_of(ws)
     assert (ws / ".review" / "diff.patch").exists()
     assert f"conventions: {why}" in " ".join(summary_of(actions))
+
+
+def test_an_edit_of_the_title_after_a_description_that_no_run_judged_judges_it(
+    tmp_path: Path, gh, actions, edited
+) -> None:
+    """The run of an edit of the description was canceled by the edit of the title after it: the
+    comment records the description before both, so this run judges the description, though its
+    own event names the title alone."""
+    ws, shas = make_release(tmp_path)
+    comment = recorded(pr_body(shas["head"], "ready", []), record(shas["m3"], body=BEFORE))
+    gh(answers(view=pull_request([comment])))
+    edited({"title": {"from": " 0.2.0 Release"}})
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    assert meta_of(ws)["edit"] == {"case": "description", "changed": ["body"], "from_first": False}
+    assert (
+        "conventions: an edit of the title at the head that the run before judged, with the base "
+        "and the kind that it judged: the review judges the description alone, since the "
+        "description is not what that run judged"
+    ) in " ".join(summary_of(actions))
+
+
+def test_the_label_release_set_after_a_plain_run_judges_as_a_push(
+    tmp_path: Path, gh, actions, edited
+) -> None:
+    """Under the mode `all` a plain run judged the head, and the label `release` came after it,
+    which starts no run. The Gate makes the run of the edit after it a release's, which judges as
+    a push does, from the last release tag."""
+    title = "feat: a change"
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    done = run_step("Gate", gate_env(gate, mode="all", title=title, labels=("release",)))
+    outputs = dict(line.split("=", 1) for line in (gate / "output.txt").read_text().split())
+    assert (done.returncode, outputs["run"], outputs["release"]) == (0, "true", "true")
+    ws, shas = make_release(tmp_path)
+    judged = record(shas["m3"], title=title, release=False, version=None)
+    comment = recorded(pr_body(shas["head"], "ready", []), judged)
+    gh(answers(view=pull_request([comment], title=title)))
+    edited(BODY, title=title, labels=("release",))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert "edit" not in meta
+    assert (meta["release"], meta["tag"]) == (True, "v0.1.0")
+    assert (
+        f"conventions: an edit of the description, {PUSH}: the pull request is a release where "
+        "the run before judged none, or none where it judged one"
+    ) in " ".join(summary_of(actions))
+
+
+PYPROJECT = '[project]\nname = "pkg"\nversion = "0.2.0"\n'
+
+
+def test_a_release_pr_whose_title_names_no_version_reads_it_from_the_head(
+    tmp_path: Path, gh, actions, edited
+) -> None:
+    """The run of an edit reads the version as the run of a push does, by one function: from the
+    title, else from the head's `pyproject.toml`."""
+    ws, shas = make_release(tmp_path)
+    head = commit(ws, {"pyproject.toml": PYPROJECT}, "release: the version")
+    assert fr.shipped_version("Ship it", ws, head) == ("0.2.0", "the head's pyproject.toml")
+    assert fr.shipped_version("0.2.1 Release", ws, head) == ("0.2.1", "the title")
+    judged = record(shas["m3"], title="Ship it", body=BEFORE)
+    gh(answers(view=pull_request([recorded(pr_body(head, "ready", []), judged)], title="Ship it")))
+    edited(BODY, title="Ship it", labels=("release",))
+    assert prepare(ws, shas["m3"], head, "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["edit"]["case"], meta["version"]) == ("description", "0.2.0")
+    assert meta["judged"] == record(shas["m3"], title="Ship it")
+
+
+def test_an_edit_that_changed_none_of_the_three_lets_the_verdict_stand(
+    tmp_path: Path, gh, actions, edited
+) -> None:
+    """GitHub's event of an edit may name nothing the check reads: where the title, the
+    description and the base are the ones judged, the verdict stands, on a plain pull request
+    too."""
+    title = "feat: a change"
+    ws, shas = make_release(tmp_path)
+    judged = record(shas["m3"], title=title, release=False, version=None)
+    gh(
+        answers(
+            view=pull_request([recorded(pr_body(shas["head"], "ready", []), judged)], title=title)
+        )
+    )
+    edited({}, title=title)
+    assert prepare(ws, shas["m3"], shas["head"]) == 0
+    assert meta_of(ws)["edit"]["case"] == "stands"
+    assert (
+        "conventions: an edit that changed neither the title, the description nor the base at the "
+        "head that the run before judged, with the base, the kind and the description that it "
+        "judged: no review, and that run's verdict, ready, stands"
+    ) in " ".join(summary_of(actions))
 
 
 @pytest.mark.parametrize("comments", ["none", "another head"])
@@ -345,6 +494,8 @@ def test_the_judge_of_a_description_is_told_what_it_judges_and_keeps_the_range(
         "from_first": False,
     }
     assert "built" not in verdict["range"]
+    # What it judged, which its comment records (fix round 1 of #204).
+    assert verdict["judged"] == meta_of(ws)["judged"] == record(shas["m3"])
 
 
 def test_a_description_whose_edit_fixed_its_finding_is_ready(
@@ -447,6 +598,27 @@ def test_the_comment_says_it_judged_the_description_and_what_it_kept() -> None:
     assert "Built on:" not in body
 
 
+def test_the_comment_records_what_its_run_judged() -> None:
+    """A run of the pull request records it (fix round 1 of #204), a run of the range and a
+    verdict file of the form before record nothing."""
+    judged = record("b" * 40)
+    own = {**description_result(), "range": {"release": True, "since": "a" * 40, "tag": "v0.1.0"}}
+    for result in (description_result(), own):
+        body, _ready = fr.verdict_comment({**result, "judged": judged}, REPO, HEAD)
+        assert run_of(body)["judged"] == judged
+    body, _ready = fr.verdict_comment(description_result(), REPO, HEAD)
+    assert "judged" not in run_of(body)
+    of_range = {
+        "verdict": "ready",
+        "findings": [],
+        "range": {"kind": "range", "commit": HEAD, "since": "a" * 40, "tag": "v0.1.0"},
+        "documents": LABELS,
+        "judged": judged,
+    }
+    body, _ready = fr.verdict_comment(of_range, REPO, HEAD)
+    assert "judged" not in run_of(body)
+
+
 def test_the_comment_of_a_first_releases_description_keeps_its_whole_package() -> None:
     """A later push of a first release builds on a run that judged its whole package alone: the
     description's run judged the head that such a run judged, and its hidden line says so too."""
@@ -487,10 +659,28 @@ def before_the_run_line(head: str) -> str:
     )
 
 
+UNRECORDED = "the comment of the run before records nothing of what it judged"
+# Each form's comment, how the run of an edit of the description after it judges, and why. A
+# comment before fix round 1 of #204 records nothing of what its run judged.
 FORMS = {
-    "steps 2 to 5": (lambda head: pr_body(head, "not ready", [MARKED]), "description"),
-    "before the quote": (before_quotes, "description"),
-    "before the run line": (before_the_run_line, None),
+    "fix round 1 of #204": (
+        lambda shas: recorded(
+            pr_body(shas["head"], "not ready", [MARKED]), record(shas["m3"], body=BEFORE)
+        ),
+        "description",
+        "the review judges the description alone",
+    ),
+    "steps 2 to 5": (
+        lambda shas: pr_comment(pr_body(shas["head"], "not ready", [MARKED])),
+        None,
+        UNRECORDED,
+    ),
+    "before the quote": (lambda shas: pr_comment(before_quotes(shas["head"])), None, UNRECORDED),
+    "before the run line": (
+        lambda shas: pr_comment(before_the_run_line(shas["head"])),
+        None,
+        "no comment of the check gives a verdict on this head",
+    ),
 }
 
 
@@ -498,15 +688,15 @@ FORMS = {
 def test_an_edit_after_a_comment_of_each_earlier_form(
     tmp_path: Path, gh, actions, edited, form: str
 ) -> None:
-    write, case = FORMS[form]
+    write, case, why = FORMS[form]
     ws, shas = make_release(tmp_path)
-    gh(answers(view=pull_request([pr_comment(write(shas["head"]))])))
+    gh(answers(view=pull_request([write(shas)])))
     edited(BODY)
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     assert meta_of(ws).get("edit", {}).get("case") == case
-    summary = " ".join(summary_of(actions))
+    assert why in " ".join(summary_of(actions))
     if case is None:
-        assert "no comment of the check gives a verdict on this head" in summary
+        assert (ws / ".review" / "diff.patch").exists()
         return
     earlier = json.loads((ws / ".review" / "earlier.json").read_text())
     assert [(item["file"], item["text"]) for item in earlier["findings"]] == [
@@ -521,8 +711,9 @@ def test_an_edit_after_a_first_releases_comment_of_step_4_keeps_its_whole_packag
     body = first_release_body(shas["head"], shas["first"], "ready", [])
     now = "since no release tag before this release is reachable from the head"
     before = body.replace(now, "since no release tag is reachable from the base")
+    judged = record(shas["m2"], title="0.1.0 Release", body=BEFORE, version="0.1.0")
     for comment in (body, before):
-        gh(answers(view=pull_request([pr_comment(comment)], title="0.1.0 Release")))
+        gh(answers(view=pull_request([recorded(comment, judged)], title="0.1.0 Release")))
         edited(BODY, title="0.1.0 Release")
         assert prepare(ws, shas["m2"], shas["head"], "--release") == 0
         assert meta_of(ws)["edit"] == {
@@ -630,6 +821,43 @@ def test_a_dry_run_that_plays_an_edit_judged_as_a_push_stops_before_the_judge(
     ) in capsys.readouterr().out
 
 
+def test_a_dry_run_of_a_merged_pull_request_reads_no_run_before(
+    tmp_path: Path, gh, api, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The check's last comment on a merged pull request may be the range's, which the run on the
+    merge commit wrote, as the Gate skips the pull request: a dry run without `--earlier` reads no
+    run before from the comments and says so (fix round 1 of #204)."""
+    source, shas = make_line(tmp_path)
+
+    def clone(repo: str, pr: int, sha: str, workdir: Path) -> None:
+        git(tmp_path, "clone", "-q", str(source), str(workdir))
+        git(workdir, "checkout", "-q", "--detach", sha)
+
+    monkeypatch.setattr(fr, "clone_pull_request", clone)
+    own = pr_comment(pr_body(shas["three"], "ready", []))
+    of_range = pr_comment(range_body(shas["m3"], "not ready", [RANGE]))
+    view = {
+        **pull_request([own, of_range], title="0.5.0 Step 13: a step"),
+        "baseRefOid": shas["m2"],
+        "headRefOid": shas["three"],
+        "labels": [],
+        "state": "MERGED",
+    }
+    gh(answers(view=view))
+    client = api(message([submitted("ready")]))
+    workdir = tmp_path / "clone"
+    args = ["dry-run", "--repo", REPO, "--pr", "13", "--workdir", str(workdir), "--main", "main"]
+    assert fr.main(args) == 0
+    out = capsys.readouterr().out
+    assert (
+        "conventions: the pull request is merged, and the check's last comment on it may be the "
+        "range's, so the dry run reads no run before from its comments (.github#140)"
+    ) in out
+    assert f"the run before judged {shas['m3']}" not in out
+    assert not (workdir / ".review" / "earlier.json").exists()
+    assert "The run before" not in client.messages.requests[0]["messages"][0]["content"]
+
+
 def test_a_dry_run_of_a_range_plays_no_edit(capsys) -> None:
     with pytest.raises(SystemExit):
         fr.main(["dry-run", "--repo", REPO, "--commit", HEAD, "--edited", "body"])
@@ -651,6 +879,11 @@ def test_the_readme_says_what_an_edit_judges() -> None:
         "the run judges as the run of a push does",
         "A merged pull request gets no review",
         "`--edited body` or `--edited title`",
+        # Fix round 1 of #204.
+        "the comment's hidden line records what the run judged",
+        "An edit that changed neither the title, the description nor the base",
+        "the next run that judges the range reads a decision on a finding that names a file",
+        "A dry run of a merged pull request without `--earlier` reads no run before",
     ):
         assert sentence in text, sentence
 
@@ -665,6 +898,8 @@ def test_any_other_event_is_judged_as_before(tmp_path: Path, gh, actions, edited
     edited({}, action="synchronize")
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     assert "edit" not in meta_of(ws)
+    # What it judges, which its comment records for the run of an edit (fix round 1 of #204).
+    assert meta_of(ws)["judged"] == record(shas["m3"])
     assert not [line for line in summary_of(actions) if "an edit" in line]
 
 
