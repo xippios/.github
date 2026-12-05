@@ -774,7 +774,8 @@ def test_the_readme_says_what_the_range_judges_and_what_its_check_means() -> Non
     flat = entry()
     for text in (
         "**The range** (`conventions.py range-prepare`)",
-        "the commits since the last release tag (`v*`) reachable from the commit of the event",
+        # Fix round 1 of #203: the step's rule of the last release tag, no `v*` gloss.
+        "the commits since the last release tag reachable from the commit of the event",
         (
             "with the judge, the effort, the turn cap and the documents of the review of a "
             "release pull request, read as that review reads them"

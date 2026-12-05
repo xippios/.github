@@ -1,10 +1,11 @@
 """A first release and a package without a tag are judged whole (step 4 of .github 0.6.0).
 
-Where no release tag is reachable from the base, the review of a release pull request judges
-every commit from the first commit to the head, the whole tree that a first release ships, and no
-longer the pull request's own diff alone, so a new repository's code is read once before it
-releases (.github#177). It builds on its own run before alone, and only on one that judged from
-the first commit too: a run on a merge in a repository without a tag judged that merge's change
+Where no release tag before this release is reachable from the head (step 5 of .github 0.6.0),
+the review of a release pull request judges every commit from the first commit to the head, the
+whole tree that a first release ships, and no longer the pull request's own diff alone, so a new
+repository's code is read once before it releases (.github#177). It builds on its own run before
+alone, and only on one that judged from the first commit too: a run on a merge in a repository
+without a tag judged that merge's change
 against its first parent and not what came before it (.github#138), so a first release does not
 narrow its range by it. A run of the form before this step judged the pull request's own diff:
 its findings get their states, and its head is not built on.
@@ -48,8 +49,8 @@ ROOT = Path(__file__).resolve().parents[2]
 URL = f"https://github.com/{REPO}/commit/"
 FIRST_RELEASE = (
     "Judged: every commit from the first commit {root} to the head, the whole tree that the "
-    "first release ships, since no release tag is reachable from the base, against 2 documents "
-    "of `README.md` on `main`."
+    "first release ships, since no release tag before this release is reachable from the head, "
+    "against 2 documents of `README.md` on `main`."
 )
 FIRST_NONE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit from the "
@@ -164,18 +165,18 @@ def test_a_first_release_judges_every_commit_from_the_first_one(
     assert meta["built"] is None
     assert checked(bin_dir) == []
     assert summary_of(actions)[0] == (
-        "conventions: a first release: no release tag is reachable from the base, so the review "
-        f"judges every commit from the first commit {shas['first']} to the head"
+        "conventions: a first release: no release tag before this release is reachable from the "
+        f"head, so the review judges every commit from the first commit {shas['first']} to the head"
     )
     material = fr.load_material(ws, review)
     assert material.root == shas["first"]
     text = fr.first_message(material)["content"]
     assert text.startswith(
         f"Review the release pull request {REPO}#7: base {shas['m2']}, head {shas['head']}. It "
-        "releases version 0.2.0. No release tag is reachable from the base, so this is a first "
-        f"release, and the range is every commit up to the head, from the first commit "
-        f"{shas['first']}: the diff prepared for you holds the head's whole tree against the "
-        "empty tree, everything the release ships."
+        "releases version 0.2.0. No release tag before this release is reachable from the head, so "
+        "this is a first release, and the range is every commit up to the head, from the first "
+        f"commit {shas['first']}: the diff prepared for you holds the head's whole tree against "
+        "the empty tree, everything the release ships."
     )
 
 
@@ -311,16 +312,17 @@ def test_a_repository_with_packages_before_its_first_tag_is_judged_from_its_pack
     assert len(calls) == 2
     assert "number=7" in calls[0]
     assert summary_of(actions)[0] == (
-        "conventions: a first release: no release tag is reachable from the base, so the review "
-        f"judges the commits of its package from {shas['m0']}, the first parent of the merge of "
-        "#11, the earliest of its milestone, to the head"
+        "conventions: a first release: no release tag before this release is reachable from the "
+        f"head, so the review judges the commits of its package from {shas['m0']}, the first "
+        "parent of the merge of #11, the earliest of its milestone, to the head"
     )
     material = fr.load_material(ws, ws / ".review")
     assert fr.first_message(material)["content"].startswith(
         f"Review the release pull request {REPO}#7: base {shas['m2']}, head {shas['head']}. It "
-        "releases version 0.2.0. No release tag is reachable from the base, so this is a first "
-        f"release, and the range is the commits of its package, from {shas['m0']}, the first "
-        "parent of the merge of #11, the earliest pull request of its milestone, to the head."
+        "releases version 0.2.0. No release tag before this release is reachable from the head, so "
+        "this is a first release, and the range is the commits of its package, from "
+        f"{shas['m0']}, the first parent of the merge of #11, the earliest pull request of its "
+        "milestone, to the head."
     )
 
 
@@ -400,9 +402,9 @@ def test_a_first_release_whose_milestone_cannot_be_read_judges_its_own_diff(
     assert "CHANGELOG.md" in diff
     assert "KIT" not in diff
     assert summary_of(actions)[0] == (
-        "conventions: a first release: no release tag is reachable from the base, and its "
-        f"package could not be read ({meta['package_unread']}); the review judges the pull "
-        "request's own diff, and the package's earlier commits are not read"
+        "conventions: a first release: no release tag before this release is reachable from the "
+        f"head, and its package could not be read ({meta['package_unread']}); the review judges "
+        "the pull request's own diff, and the package's earlier commits are not read"
     )
     material = fr.load_material(ws, ws / ".review")
     assert "the package's earlier commits were not read" in fr.first_message(material)["content"]
@@ -428,9 +430,9 @@ def test_a_later_push_of_an_unread_package_still_says_its_earlier_commits_were_n
     second_range = {key: meta[key] for key in ("release", "since", "tag", "built")}
     second = comment_of({**second_range, "package_unread": why, "unread": False})
     assert (
-        f"Judged: the commits from {URL}{shas['rel1']} to the head, since no release tag is "
-        "reachable from the base and the package could not be read: the package's earlier "
-        "commits were not read, against 2 documents"
+        f"Judged: the commits from {URL}{shas['rel1']} to the head, since no release tag before "
+        "this release is reachable from the head and the package could not be read: the "
+        "package's earlier commits were not read, against 2 documents"
     ) in second
     assert f"Built on: this pull request's run before, which judged {URL}{shas['rel1']}" in second
 
@@ -440,8 +442,8 @@ def test_the_comment_of_a_package_names_where_it_starts_and_carries_it() -> None
     body = comment_of({**range_, "package": {"commit": "a" * 40, "pr": 11}})
     assert (
         f"Judged: the commits of the package from {URL}{'a' * 40}, the first parent of the merge "
-        "of #11, the earliest of its milestone, to the head, since no release tag is reachable "
-        "from the base, against 2 documents of `README.md` on `main`.\n\n"
+        "of #11, the earliest of its milestone, to the head, since no release tag before this "
+        "release is reachable from the head, against 2 documents of `README.md` on `main`.\n\n"
         "Built on: nothing. No run before judged a commit of this range, so every commit of the "
         "package was judged.\n\n"
     ) in body
@@ -454,9 +456,9 @@ def test_the_comment_of_an_unread_package_says_that_its_earlier_commits_were_not
     range_ = {"release": True, "since": "a" * 40, "tag": None, "built": None, "unread": False}
     body = comment_of({**range_, "package_unread": "reading it failed: HTTP 502"})
     assert (
-        "Judged: the pull request's own diff alone, since no release tag is reachable from the "
-        "base and the package could not be read: the package's earlier commits were not read, "
-        "against 2 documents"
+        "Judged: the pull request's own diff alone, since no release tag before this release is "
+        "reachable from the head and the package could not be read: the package's earlier "
+        "commits were not read, against 2 documents"
     ) in body
     run = fr.run_state(body)
     assert run is not None

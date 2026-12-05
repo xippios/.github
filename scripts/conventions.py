@@ -15,10 +15,12 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   its notice to the log and the job summary.
 - ``prepare`` writes the material the review judges to ``.review/`` in the checkout of the
   pull request's head, after emptying it: ``diff.patch`` and ``log.txt`` of the range (merge
-  base to head; on a release pull request, ``--release``, from the last release tag reachable
-  from the base, or without one, a first release's, the commits of its package from the first
-  parent of its milestone's earliest merge, else every commit from the first one, step 4 of
-  .github 0.6.0 and its fix round 1), ``pr.json`` and
+  base to head; on a release pull request, ``--release``, from the last release tag, the highest
+  below the version it ships that is an ancestor of the head, or of the base where the run knows
+  no version, ``last_release`` (step 5 of .github 0.6.0 and its fix round 2), or without one, a
+  first release's, the commits of its package from the first parent of its milestone's earliest
+  merge, else every commit from the first one, step 4 of .github 0.6.0 and its fix round 1),
+  ``pr.json`` and
   ``checks.json`` (by ``gh``), ``meta.json`` (the coordinates and the range, for ``review``,
   and on a release pull request the version it ships, read from its title, else from the
   ``[project]`` version of the head's ``pyproject.toml``),
@@ -163,7 +165,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fnmatch
 import json
 import os
 import posixpath
@@ -175,7 +176,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -470,10 +471,16 @@ FIRST_NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit from the "
     "first one was judged."
 )
+# Where the job summary of a first release starts: the last release tag is read from the head,
+# below the release's version, or from the base where the run knows none, whose tags are those
+# before this release (step 5 of .github 0.6.0, .github#133, and its fix round 2).
+FIRST_RELEASE_NOTICE = (
+    "conventions: a first release: no release tag before this release is reachable from the head"
+)
 # What a first release whose package could not be read says on its line `Judged:`, on every run.
 UNREAD_PACKAGE = (
-    "since no release tag is reachable from the base and the package could not be read: the "
-    "package's earlier commits were not read"
+    "since no release tag before this release is reachable from the head and the package could "
+    "not be read: the package's earlier commits were not read"
 )
 PACKAGE_NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit of the "
@@ -546,9 +553,12 @@ at most {max_turns} turns, one turn being one response of yours.
    alike, and it stays a finding. A finding on a commit that the default branch already
    holds, its subject, its message or its place in the order, does not block either, since no
    later commit mends it, and it stays a finding; a finding on a commit of the pull request's
-   own branch still blocks. Where the default branch already holds part of the range, the
-   first message names the pull request's own commits, and the default branch already holds
-   every other commit of the range. A finding against a rule that a document states as one,
+   own branch still blocks. The rule reaches the default branch alone: against a release
+   branch, as a patch release is, a commit that the release branch already holds still counts
+   as the pull request's own, and a finding on it still blocks. Where the default branch
+   already holds part of the range, the first message names the pull request's own commits,
+   and the default branch already holds every other commit of the range. A finding against a
+   rule that a document states as one,
    where the range itself breaks it, blocks wherever a decision on the pull request placed it:
    a decision of the opener that places it in a later package or patch does not stop it from
    blocking. A departure from a recommendation, or a document the change leaves stale, is a
@@ -614,28 +624,31 @@ the version, and the diff prepared for you holds everything the release ships. I
 is under `{review}/`, the {documents} under `{review}/documents/`. Read what you need with \
 the tools, then call `submit_verdict`."""
 
-# A first release: no release tag is reachable from the base, so the range is every commit up to
-# the head, the head's whole tree against the empty tree (step 4 of .github 0.6.0, .github#177).
+# A first release: no release tag before this release is reachable from the head (step 5 of
+# .github 0.6.0, .github#133), so the range is every commit up to the head, the head's whole tree
+# against the empty tree (step 4 of .github 0.6.0, .github#177).
 FIRST_RELEASE_MESSAGE = """\
-Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
-reachable from the base, so this is a first release, and the range is every commit up to the \
-head, from the first commit {root}: the diff prepared for you holds the head's whole tree against \
-the empty tree, everything the release ships. Its material is under `{review}/`, the {documents} \
-under `{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag \
+before this release is reachable from the head, so this is a first release, and the range is \
+every commit up to the head, from the first commit {root}: the diff prepared for you holds the \
+head's whole tree against the empty tree, everything the release ships. Its material is under \
+`{review}/`, the {documents} under `{review}/documents/`. Read what you need with the tools, then \
+call `submit_verdict`."""
 
 # A first release whose package starts at the first parent of its milestone's earliest merge, and
 # one whose milestone could not be read, judged on its own diff (fix round 1 of #200).
 PACKAGE_RELEASE_MESSAGE = """\
-Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
-reachable from the base, so this is a first release, and the range is the commits of its package, \
-from {since}, the first parent of the merge of #{package_pr}, the earliest pull request of its \
-milestone, to the head. The diff prepared for you holds everything the package ships. Its \
-material is under `{review}/`, the {documents} under `{review}/documents/`. Read what you need \
-with the tools, then call `submit_verdict`."""
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag \
+before this release is reachable from the head, so this is a first release, and the range is the \
+commits of its package, from {since}, the first parent of the merge of #{package_pr}, the \
+earliest pull request of its milestone, to the head. The diff prepared for you holds everything \
+the package ships. Its material is under `{review}/`, the {documents} under \
+`{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
 
 UNREAD_RELEASE_MESSAGE = """\
-Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
-reachable from the base, so this is a first release, but its package could not be read, so the \
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag \
+before this release is reachable from the head, so this is a first release, but its package \
+could not be read, so the \
 range is the pull request's own, from the merge base of base and head to the head: the package's \
 earlier commits were not read. Its material is under `{review}/`, the {documents} under \
 `{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
@@ -757,9 +770,11 @@ at most {max_turns} turns, one turn being one response of yours.
    default branch already holds, its subject, its message or its place in the order, does not
    block either, since no later commit mends it, and it stays a finding. A range of the
    default branch holds no other commit; only a range dispatched on another branch holds
-   commits that the default branch does not hold yet. A departure from a recommendation, or
-   a document the change leaves stale, is a finding that does not block. Name the document
-   and the section the change goes against.
+   commits that the default branch does not hold yet. The rule reaches the default branch
+   alone: in a range dispatched on a release branch, a finding on a commit that the release
+   branch holds and the default branch does not still blocks. A departure from a
+   recommendation, or a document the change leaves stale, is a finding that does not block.
+   Name the document and the section the change goes against.
    For each finding that quotes a sentence, answer in `quote_test` three questions, which set
    whether it blocks: `whole`, whether `quote` stands whole with the subject that limits the
    sentence, not cut from the words that narrow it to some cases; `written`, whether the range
@@ -1345,24 +1360,80 @@ def _object_type(workspace: Path, ref: str, path: str) -> str | None:
     return proc.stdout.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else None
 
 
-def last_release_tag(workspace: Path, commit: str) -> str | None:
-    """The last release tag reachable from ``commit``; None when there is none."""
-    proc = _run(
-        [
-            "git",
-            "-C",
-            str(workspace),
-            "describe",
-            "--tags",
-            "--abbrev=0",
-            "--match",
-            TAG_MATCH,
-            commit,
-        ]
-    )
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.decode("utf-8", errors="replace").strip() or None
+def release_ceiling(version: str | None) -> tuple[int, ...] | None:
+    """The release that ``version`` names, below which its last release tag lies; or None.
+
+    None where ``version`` is None or no release version, such as a pre-release's, which sets no
+    ceiling, so a release pull request reads its last release tag from the base.
+    """
+    ceiling = RELEASE_TAG.fullmatch(f"v{version}") if version is not None else None
+    return _release(ceiling.group(1)) if ceiling else None
+
+
+def releases_below(tags: Iterable[str], version: str | None = None) -> list[str]:
+    """The release tags among ``tags`` below ``v<version>``, highest first.
+
+    A release tag is ``v`` and a release version (``RELEASE_TAG``), so a pre-release's tag, a
+    name and a version without its ``v`` are none. Where ``version`` is None, or no release
+    version, every release tag counts. So a tag of this release pushed before its merge is not
+    where its range starts, as coordinate's ``pulls.releases_below`` has it
+    (coordinate-core#1366, step 5 of .github 0.6.0, .github#133). Release versions compare as
+    ``_compare`` compares them, and two tags of one version by their names.
+    """
+    top = release_ceiling(version)
+    found: dict[str, tuple[int, ...]] = {}
+    for tag in tags:
+        match = RELEASE_TAG.fullmatch(tag)
+        if match is None:
+            continue
+        release = _release(match.group(1))
+        if top is None or _compare(release, top) < 0:
+            found[tag] = release
+    width = max((len(release) for release in found.values()), default=0)
+    return sorted(found, key=lambda tag: (_padded(found[tag], width), tag), reverse=True)
+
+
+def last_release(
+    tags: Iterable[str], on_line: Callable[[str], bool], version: str | None = None
+) -> str | None:
+    """The last release tag: the first of ``releases_below(tags, version)`` on the line; or None.
+
+    ``on_line`` says whether a tag is an ancestor of the commit, asked of each tag in turn, the
+    highest first, and the first that is ends the reads. This is the one rule by which the check
+    finds the last release (step 5 of .github 0.6.0, .github#133): ``prepare`` and
+    ``prepare_range`` ask git of their checkout (``last_release_tag``) and the gate asks GitHub's
+    comparison (``release_tag_reachable``), as coordinate's review of a release pull request
+    does. It takes the place of the nearest tag by the count of commits that ``git describe``
+    named, which parts from it where the branch of an older line, with its patch's tag, is
+    merged into the default branch. ``prepare`` asks of the head where the run knows the
+    release's version, and of the base where it knows none, so a tag on a commit that the pull
+    request adds, its head's among them, is never where its range starts (fix round 2 of #203).
+    The gate and ``prepare_range`` count a tag of the commit, where the range ends with nothing
+    to judge, so a newer run that cancels it cancels no judgment.
+    """
+    for tag in releases_below(tags, version):
+        if on_line(tag):
+            return tag
+    return None
+
+
+def last_release_tag(workspace: Path, commit: str, version: str | None = None) -> str | None:
+    """The last release tag of ``commit`` below ``version`` (``last_release``); None for none.
+
+    The tags are those of the checkout whose name ``TAG_MATCH`` takes, and a tag is on the line
+    where git's ``merge-base --is-ancestor`` finds it an ancestor of ``commit``, the commit itself
+    among them. A tag that git cannot compare, such as one of no commit, is none.
+    """
+    listed = _git(workspace, "tag", "--list", TAG_MATCH)
+    tags = listed.decode("utf-8", errors="replace").split()
+
+    def on_line(tag: str) -> bool:
+        # 0 is git's word for an ancestor; 1 for none, and any other answer is none too.
+        ref = f"refs/tags/{tag}"
+        proc = _run(["git", "-C", str(workspace), "merge-base", "--is-ancestor", ref, commit])
+        return proc.returncode == 0
+
+    return last_release(tags, on_line, version)
 
 
 def documents_section(text: str) -> str:
@@ -2347,8 +2418,20 @@ def prepare(
     review = _fresh_review(workspace)
     since: str | None = base
     tag, root, package, package_unread = None, None, None, None
+    pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
+    version, source = None, ""
     if release:
-        tag = last_release_tag(workspace, base)
+        # The version it ships, before the tag: the last release tag is the highest below it
+        # that is an ancestor of the head, as coordinate's review finds it (step 5 of .github
+        # 0.6.0, .github#133). Without a release version there is no ceiling, and a tag on a
+        # commit that the pull request adds, pushed before its merge, would be its start: the
+        # tag is then the highest that is an ancestor of the base, the line it merges into, as
+        # it was read before this step (fix round 2 of #203).
+        version, source = release_version(_pr_title(pr_json)), "the title"
+        if version is None or not VERSION.fullmatch(version):
+            version, source = head_version(workspace, head), "the head's pyproject.toml"
+        line = head if release_ceiling(version) is not None else base
+        tag = last_release_tag(workspace, line, version)
         if tag is not None:
             since = _git(workspace, "rev-parse", f"{tag}^{{commit}}").decode().strip()
         else:
@@ -2357,7 +2440,6 @@ def prepare(
             since, root, package, package_unread = first_release_start(repo, pr, workspace, head)
             since = base if package_unread is not None else since
     whole_package = root is not None or package is not None
-    pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
     # The judged commit to build on (step 4 of .github 0.5.0), only where there is anything to
     # judge: after the start of the range as today, the tag's commit or the merge base. A first
     # release builds on its own run before alone, where that run judged its whole package.
@@ -2389,22 +2471,22 @@ def prepare(
             )
     elif root is not None:
         _notice(
-            "conventions: a first release: no release tag is reachable from the base, so the "
-            f"review judges every commit from the first commit {root} to the head",
+            f"{FIRST_RELEASE_NOTICE}, so the review judges every commit from the first commit "
+            f"{root} to the head",
             summary,
         )
     elif package is not None:
         _notice(
-            "conventions: a first release: no release tag is reachable from the base, so the "
-            f"review judges the commits of its package from {package['commit']}, the first parent "
-            f"of the merge of #{package['pr']}, the earliest of its milestone, to the head",
+            f"{FIRST_RELEASE_NOTICE}, so the review judges the commits of its package from "
+            f"{package['commit']}, the first parent of the merge of #{package['pr']}, the earliest "
+            "of its milestone, to the head",
             summary,
         )
     elif package_unread is not None:
         _notice(
-            "conventions: a first release: no release tag is reachable from the base, and its "
-            f"package could not be read ({package_unread}); the review judges the pull request's "
-            "own diff, and the package's earlier commits are not read",
+            f"{FIRST_RELEASE_NOTICE}, and its package could not be read ({package_unread}); the "
+            "review judges the pull request's own diff, and the package's earlier commits are not "
+            "read",
             summary,
         )
     elif release:
@@ -2419,11 +2501,7 @@ def prepare(
     )
     write_lines(workspace, review, head, summary, whole if built is not None else None)
     (review / "pr.json").write_bytes(pr_json)
-    version = None
     if release:
-        version, source = release_version(_pr_title(pr_json)), "the title"
-        if version is None or not VERSION.fullmatch(version):
-            version, source = head_version(workspace, head), "the head's pyproject.toml"
         if version is None:
             _notice(
                 "conventions: neither the title nor the head's pyproject.toml names the "
@@ -4983,25 +5061,21 @@ def closing_issues(repo: str, pr: int, budget: Budget) -> set[int]:
     return closed
 
 
-def _tag_order(tag: tuple[str, str]) -> tuple[int, tuple[int, ...]]:
-    """A release tag's place, highest first once reversed: a release version before any other."""
-    found = RELEASE_TAG.fullmatch(tag[0])
-    return (1, _release(found.group(1))) if found else (0, ())
-
-
 def release_tag_reachable(repo: str, sha: str, budget: Budget) -> bool:
-    """Whether a release tag is reachable from ``sha``, as ``last_release_tag`` asks of git.
+    """Whether a release tag is reachable from ``sha``: whether it has a last release tag.
 
-    The tags of the repository whose name ``TAG_MATCH`` takes are read page by page, and each is
-    compared with the commit, the highest release version first, until one is reachable from it:
-    a tag on the commit, or one that GitHub's comparison finds the commit ahead of or identical
-    with. A tag on a branch that the default branch never merged is not reachable (step 4 of
-    .github 0.6.0, .github#166), and neither is a tag on another history, whose comparison GitHub
-    answers with a 404 after the read of the tags showed that the token reads the repository
-    (fix round 1 of #200).
+    The tags of the repository are read page by page, and the last release tag is found by the
+    rule and the function by which ``last_release_tag`` finds it in a checkout (``last_release``,
+    step 5 of .github 0.6.0, .github#133): the release tags, the highest first, each compared with
+    the commit until one is reachable from it, a tag on the commit, or one that GitHub's
+    comparison finds the commit ahead of or identical with. A tag of another form is no release
+    tag and is not compared. A tag on a branch that the default branch never merged is not
+    reachable (step 4 of .github 0.6.0, .github#166), and neither is a tag on another history,
+    whose comparison GitHub answers with a 404 after the read of the tags showed that the token
+    reads the repository (fix round 1 of #200).
     """
     what = "the tags of the repository"
-    tags: list[tuple[str, str]] = []
+    tags: dict[str, str] = {}
     for page in range(1, MAX_PAGES + 1):
         endpoint = f"repos/{repo}/tags?per_page={PAGE_SIZE}&page={page}"
         data = _answer(what, ["api", endpoint], graphql=False, budget=budget)
@@ -5014,28 +5088,28 @@ def release_tag_reachable(repo: str, sha: str, budget: Budget) -> bool:
                 name, tagged = _string(item.get("name")), _string(item["commit"].get("sha"))
                 if not SHA.fullmatch(tagged):
                     raise ShapeError
-                if fnmatch.fnmatchcase(name, TAG_MATCH):
-                    tags.append((name, tagged))
+                tags[name] = tagged
         except ShapeError as exc:
             raise _shape(what) from exc
         if len(data) < PAGE_SIZE:
             break
     else:
         raise GateError(f"reading {what} failed: more than {MAX_PAGES} pages")
-    for name, tagged in sorted(tags, key=_tag_order, reverse=True):
-        if tagged == sha:
+
+    def on_line(name: str) -> bool:
+        if tags[name] == sha:
             return True
         what = f"the comparison of the tag {printable(name)} with the commit"
-        endpoint = f"repos/{repo}/compare/{tagged}...{sha}?per_page=1"
+        endpoint = f"repos/{repo}/compare/{tags[name]}...{sha}?per_page=1"
         data = _answer(what, ["api", endpoint], graphql=False, budget=budget, missing=True)
         if data is None:
-            continue
+            return False
         status = data.get("status") if isinstance(data, dict) else None
         if not isinstance(status, str):
             raise _shape(what)
-        if status in ("ahead", "identical"):
-            return True
-    return False
+        return status in ("ahead", "identical")
+
+    return last_release(tags, on_line) is not None
 
 
 def _listed_issues(numbers: Sequence[int]) -> str:
@@ -5477,22 +5551,23 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     elif judged.get("release") and root is not None:
         what = (
             f"every commit from the first commit https://github.com/{repo}/commit/{root} to the "
-            "head, the whole tree that the first release ships, since no release tag is reachable "
-            "from the base"
+            "head, the whole tree that the first release ships, since no release tag before this "
+            "release is reachable from the head"
         )
         none_line = unread_line = FIRST_NONE_LINE
     elif judged.get("release") and package is not None:
         what = (
             f"the commits of the package from https://github.com/{repo}/commit/"
             f"{package['commit']}, the first parent of the merge of #{package['pr']}, the "
-            "earliest of its milestone, to the head, since no release tag is reachable from the "
-            "base"
+            "earliest of its milestone, to the head, since no release tag before this release is "
+            "reachable from the head"
         )
         none_line = unread_line = PACKAGE_NONE_LINE
     elif package_unread:
         what = f"the pull request's own diff alone, {UNREAD_PACKAGE}"
         none_line, unread_line = PULL_NONE_LINE, PULL_UNREAD_LINE
     elif judged.get("release"):
+        # A verdict of the form before step 4 of .github 0.6.0, which read the tag from the base.
         what = "the pull request's own diff, since no release tag is reachable from the base"
     else:
         what = "the pull request's own diff"
@@ -5940,8 +6015,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--release",
         action="store_true",
         help=(
-            "a release PR: judge the range from the last release tag reachable from the base, "
-            "and name its version from the title, else from the head's pyproject.toml"
+            "a release PR: name its version from the title, else from the head's pyproject.toml, "
+            "and judge the range from the last release tag, the highest below that version that "
+            "is an ancestor of the head, or without a version the highest that is an ancestor of "
+            "the base"
         ),
     )
 
