@@ -16,8 +16,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
 - ``prepare`` writes the material the review judges to ``.review/`` in the checkout of the
   pull request's head, after emptying it: ``diff.patch`` and ``log.txt`` of the range (merge
   base to head; on a release pull request, ``--release``, from the last release tag reachable
-  from the base, or without one, a first release's, every commit from the first one, the head's
-  whole tree against the empty tree, step 4 of .github 0.6.0), ``pr.json`` and
+  from the base, or without one, a first release's, the commits of its package from the first
+  parent of its milestone's earliest merge, else every commit from the first one, step 4 of
+  .github 0.6.0 and its fix round 1), ``pr.json`` and
   ``checks.json`` (by ``gh``), ``meta.json`` (the coordinates and the range, for ``review``,
   and on a release pull request the version it ships, read from its title, else from the
   ``[project]`` version of the head's ``pyproject.toml``),
@@ -58,7 +59,7 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   judges them too, and ``earlier.json`` holds that run's findings for their states. Where no
   commit on the line was judged, or the reads of the runs before fail or outlast their limits,
   the run builds on none and judges the whole range, and the job summary says which. A first
-  release builds on its own run before alone, where that run judged from the first commit too
+  release builds on its own run before alone, where that run judged its whole package too
   (``first_release_built``), and reads no check of the line.
 - ``review`` runs the review on the Messages API with ``claude-opus-5-5``, at effort ``xhigh``
   (.github#93), within the turn cap of 160, each turn streamed with ``max_tokens`` 64,000
@@ -101,8 +102,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
 - ``verdict`` reads the verdict file of ``review`` and writes the check's comment to the job
   summary, the log and the pull request.
 - ``range-gate`` reads the environment of the job ``gate`` of conventions-range.yml, with the
-  workflow's token alone, and writes ``run`` and ``pr`` to the step's outputs and one sentence
-  to the log and the job summary: a dispatch always judges the range, and a push to the default
+  workflow's token alone, and writes ``pr``, ``alone`` and ``run`` to the step's outputs,
+  ``alone`` ``true`` where a judged commit has no release tag reachable, and one sentence to the
+  log and the job summary: a dispatch always judges the range, and a push to the default
   branch judges it where the pull request whose merge made the commit is no release PR, carries
   a milestone and closes every open step of it (step 3 of .github 0.5.0). A push whose answer
   names no such pull request is asked again after a few seconds, a few times, before the gate
@@ -468,6 +470,10 @@ FIRST_NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit from the "
     "first one was judged."
 )
+PACKAGE_NONE_LINE = (
+    "Built on: nothing. No run before judged a commit of this range, so every commit of the "
+    "package was judged."
+)
 UNTAGGED_LINE = (
     "Built on: nothing. Without a release tag a run judges one change against its first parent "
     "and builds on no run before."
@@ -611,6 +617,23 @@ reachable from the base, so this is a first release, and the range is every comm
 head, from the first commit {root}: the diff prepared for you holds the head's whole tree against \
 the empty tree, everything the release ships. Its material is under `{review}/`, the {documents} \
 under `{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
+
+# A first release whose package starts at the first parent of its milestone's earliest merge, and
+# one whose milestone could not be read, judged on its own diff (fix round 1 of #200).
+PACKAGE_RELEASE_MESSAGE = """\
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
+reachable from the base, so this is a first release, and the range is the commits of its package, \
+from {since}, the first parent of the merge of #{package_pr}, the earliest pull request of its \
+milestone, to the head. The diff prepared for you holds everything the package ships. Its \
+material is under `{review}/`, the {documents} under `{review}/documents/`. Read what you need \
+with the tools, then call `submit_verdict`."""
+
+UNREAD_RELEASE_MESSAGE = """\
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
+reachable from the base, so this is a first release, but its package could not be read, so the \
+range is the pull request's own, from the merge base of base and head to the head: the package's \
+earlier commits were not read. Its material is under `{review}/`, the {documents} under \
+`{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
 
 # Appended to the first message where the run before gave findings (.github#95).
 EARLIER_MESSAGE = """\
@@ -1810,8 +1833,9 @@ class EarlierRun:
     # The head that each finding's run judged, where ``earlier.json`` holds two runs' findings
     # (fix round 1 of #142); None where all are ``head``'s.
     heads: list[str] | None = None
-    # Whether that run judged every commit from the first one, a first release's (step 4 of
-    # .github 0.6.0): only such a run is built on by a later run of a first release.
+    # Whether that run judged a first release's whole package, from the first commit or from its
+    # package's first parent (step 4 of .github 0.6.0): only such a run is built on by a later
+    # run of a first release.
     from_first: bool = False
 
 
@@ -2182,7 +2206,23 @@ def run_from_verdict(path: Path, repo: str, pr: int) -> EarlierRun:
             f"--earlier names the verdict file of another pull request than {repo}#{pr}"
         )
     ready = data["verdict"] == "ready" and not any(finding["blocking"] for finding in findings)
-    return EarlierRun(head, findings, ready=ready)
+    # A first release's verdict file names where it judged from, as its comment's hidden line
+    # does (fix round 1 of #200).
+    return EarlierRun(
+        head, findings, ready=ready, from_first=judged_whole_package(data.get("range"))
+    )
+
+
+def judged_whole_package(judged: object) -> bool:
+    """Whether the range of a verdict file is a first release's whole package.
+
+    Or every commit from the first one, where it found no package: the runs that a later run of
+    that release builds on.
+    """
+    if not isinstance(judged, dict) or not judged.get("release") or judged.get("tag"):
+        return False
+    root, package = judged.get("root"), judged.get("package")
+    return (isinstance(root, str) and SHA.fullmatch(root) is not None) or isinstance(package, dict)
 
 
 def write_earlier(
@@ -2301,23 +2341,26 @@ def prepare(
     """
     review = _fresh_review(workspace)
     since: str | None = base
-    tag, root = None, None
+    tag, root, package, package_unread = None, None, None, None
     if release:
         tag = last_release_tag(workspace, base)
         if tag is not None:
             since = _git(workspace, "rev-parse", f"{tag}^{{commit}}").decode().strip()
         else:
-            # A first release: every commit from the first one (step 4 of .github 0.6.0).
-            since, root = None, first_commit(workspace, head)
+            # A first release: the commits of its package, from the first commit where it finds
+            # none, or its own diff where the package cannot be read (fix round 1 of #200).
+            since, root, package, package_unread = first_release_start(repo, pr, workspace, head)
+            since = base if package_unread is not None else since
+    whole_package = root is not None or package is not None
     pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
     # The judged commit to build on (step 4 of .github 0.5.0), only where there is anything to
     # judge: after the start of the range as today, the tag's commit or the merge base. A first
-    # release builds on its own run before alone, where that run judged from the first commit.
+    # release builds on its own run before alone, where that run judged its whole package.
     links = _links_documents(workspace, main, repo)
     built, unread, own = None, None, None
     if links:
         own = earlier if earlier is not None else _own_run(pr_json)
-        if root is not None:
+        if whole_package:
             built = first_release_built(workspace, head, own)
         else:
             start = since if tag is not None else _merge_base(workspace, base, head)
@@ -2336,6 +2379,20 @@ def prepare(
         _notice(
             "conventions: a first release: no release tag is reachable from the base, so the "
             f"review judges every commit from the first commit {root} to the head",
+            summary,
+        )
+    elif package is not None:
+        _notice(
+            "conventions: a first release: no release tag is reachable from the base, so the "
+            f"review judges the commits of its package from {package['commit']}, the first parent "
+            f"of the merge of #{package['pr']}, the earliest of its milestone, to the head",
+            summary,
+        )
+    elif package_unread is not None:
+        _notice(
+            "conventions: a first release: no release tag is reachable from the base, and its "
+            f"package could not be read ({package_unread}); the review judges the pull request's "
+            "own diff, and the package's earlier commits are not read",
             summary,
         )
     elif release:
@@ -2379,6 +2436,8 @@ def prepare(
         "since": since,
         "tag": tag,
         **({"root": root} if root is not None else {}),
+        **({"package": package} if package is not None else {}),
+        **({"package_unread": package_unread} if package_unread is not None else {}),
         "version": version,
         "built": built.meta() if built is not None else None,
         "unread": unread,
@@ -2489,15 +2548,105 @@ def first_commit(workspace: Path, head: str) -> str:
     return line[-1]
 
 
+# The merged pull requests of the release pull request's milestone, each with its merge commit,
+# where a first release's package starts (fix round 1 of #200). The milestone is null where the
+# pull request carries none.
+PACKAGE_PULLS = """\
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      milestone {
+        pullRequests(states: MERGED, first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes { number mergeCommit { oid } }
+        }
+      }
+    }
+  }
+}"""
+
+
+def package_merges(repo: str, pr: int, budget: Budget) -> list[tuple[int, str]] | None:
+    """The merged pull requests of ``pr``'s milestone with their merge commits, every page read.
+
+    None where ``pr`` carries no milestone; GateError where a read fails or outlasts ``budget``.
+    The workflow's token reads them as it reads the pull request, with no other permission.
+    """
+    what = "the merged pull requests of the milestone"
+    owner, name = repo.split("/", 1)
+    merges: list[tuple[int, str]] = []
+    cursor: str | None = None
+    for _page in range(MAX_PAGES):
+        args = ["api", "graphql", "-f", f"query={PACKAGE_PULLS}", "-f", f"owner={owner}"]
+        args += ["-f", f"name={name}", "-F", f"number={pr}"]
+        if cursor is not None:
+            args += ["-f", f"cursor={cursor}"]
+        data: object = _answer(what, args, graphql=True, budget=budget)
+        for key in ("data", "repository", "pullRequest"):
+            data = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(data, dict) or "milestone" not in data:
+            raise _shape(what)
+        if data["milestone"] is None:
+            return None
+        pulls = (
+            data["milestone"].get("pullRequests") if isinstance(data["milestone"], dict) else None
+        )
+        info = pulls.get("pageInfo") if isinstance(pulls, dict) else None
+        nodes = pulls.get("nodes") if isinstance(pulls, dict) else None
+        if not isinstance(info, dict) or not isinstance(nodes, list):
+            raise _shape(what)
+        try:
+            for node in nodes:
+                merged = node.get("mergeCommit") if isinstance(node, dict) else None
+                oid = merged.get("oid") if isinstance(merged, dict) else None
+                if isinstance(oid, str) and SHA.fullmatch(oid):
+                    merges.append((_number(node.get("number")), oid))
+        except ShapeError as exc:
+            raise _shape(what) from exc
+        if info.get("hasNextPage") is False:
+            return merges
+        cursor = info.get("endCursor")
+        if info.get("hasNextPage") is not True or not isinstance(cursor, str) or not cursor:
+            raise _shape(what)
+    raise GateError(f"reading {what} failed: more than {MAX_PAGES} pages")
+
+
+def first_release_start(
+    repo: str, pr: int, workspace: Path, head: str
+) -> tuple[str | None, str | None, dict[str, object] | None, str | None]:
+    """Where a first release's range starts: ``since``, ``root``, ``package`` and why it was unread.
+
+    The package starts at the first parent of the earliest merge of a pull request of the release
+    pull request's milestone on the head's first-parent line, ``package`` naming that commit and
+    pull request (fix round 1 of #200). Where it finds none, or the pull request carries no
+    milestone, the range is every commit from the first one, ``root``. Where the milestone's pull
+    requests cannot be read, the fourth is why, and the review judges the pull request's own diff.
+    """
+    budget = LineBudget(
+        gate_limit(LINE_CALL_LIMIT_ENV, LINE_CALL_SECONDS), gate_limit(LINE_LIMIT_ENV, LINE_SECONDS)
+    )
+    try:
+        merges = package_merges(repo, pr, budget)
+    except GateError as exc:
+        return None, None, None, str(exc)
+    line = _git(workspace, "rev-list", "--first-parent", head).decode().split()
+    places = {commit: index for index, commit in enumerate(line) if commit != head}
+    found = [(places[oid], number, oid) for number, oid in merges or [] if oid in places]
+    parent = first_parent(workspace, max(found)[2]) if found else None
+    if parent is None:
+        return None, first_commit(workspace, head), None, None
+    return parent, None, {"commit": parent, "pr": max(found)[1]}, None
+
+
 def first_release_built(workspace: Path, head: str, own: EarlierRun | None) -> Built | None:
     """The run a first release builds on: its own run before, or None.
 
-    That run counts where it judged every commit from the first one and its head lies on the
-    head's first-parent line below the head. A run on a merge in a repository without a tag
-    judged that merge's change against its first parent and not what came before it
-    (.github#138), so no such run is built on, and neither is a run before of the form before
-    step 4 of .github 0.6.0, which judged the pull request's own diff: its findings still get
-    their states.
+    That run counts where it judged the whole package, from the first commit or from the
+    package's first parent, and its head lies on the head's first-parent line below the head. A
+    run on a merge in a repository without a tag judged that merge's change against its first
+    parent and not what came before it (.github#138), so no such run is built on, and neither is
+    a run before of the form before step 4 of .github 0.6.0, which judged the pull request's own
+    diff: its findings still get their states.
     """
     if own is None or own.ready is None or not own.from_first or own.head == head:
         return None
@@ -3593,6 +3742,11 @@ class Material:
     # A first release's first commit, where its range starts, ``since`` empty then unless it builds
     # on its own run before (step 4 of .github 0.6.0, .github#177); None on any other review.
     root: str | None = None
+    # A first release's package, where it starts and the pull request whose merge is its earliest,
+    # ``since`` that commit; or why the package could not be read, where the review judges the
+    # pull request's own diff (fix round 1 of #200). None on any other review.
+    package: dict[str, object] | None = None
+    package_unread: str | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -3613,6 +3767,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         release, since, tag = bool(meta.get("release")), meta.get("since"), meta.get("tag")
         main = str(meta.get("main") or "main")
         version, own, root = meta.get("version"), meta.get("own"), meta.get("root")
+        package, package_unread = meta.get("package"), meta.get("package_unread")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
     if not (isinstance(repo, str) and REPO_NAME.fullmatch(repo) and isinstance(pr, int)):
@@ -3621,6 +3776,16 @@ def load_material(workspace: Path, review: Path) -> Material:
     # run (step 4 of .github 0.6.0); any other range starts at ``since``, else at the base.
     if root is not None and not (release and isinstance(root, str) and SHA.fullmatch(root)):
         raise PrepareError(f"{review_label}/meta.json names no first commit of a release")
+    if package is not None and not (
+        release
+        and isinstance(package, dict)
+        and isinstance(package.get("commit"), str)
+        and SHA.fullmatch(package["commit"])
+        and isinstance(package.get("pr"), int)
+    ):
+        raise PrepareError(f"{review_label}/meta.json names no package of a release")
+    if package_unread is not None and not isinstance(package_unread, str):
+        raise PrepareError(f"{review_label}/meta.json names no reason its package was not read")
     if since is None and root is None:
         since = base
     starts = (base, head) if since is None else (base, head, since)
@@ -3659,6 +3824,8 @@ def load_material(workspace: Path, review: Path) -> Material:
         unread=unread,
         own=None if own is None else tuple(own),
         root=root,
+        package=package,
+        package_unread=package_unread,
     )
 
 
@@ -3886,8 +4053,13 @@ def first_message(material: Material) -> dict[str, object]:
     template = FIRST_MESSAGE
     if material.release and material.tag is not None:
         template = RELEASE_MESSAGE
-    elif material.release:
+    elif material.release and material.root is not None:
         template = FIRST_RELEASE_MESSAGE
+    elif material.release and material.package is not None:
+        template = PACKAGE_RELEASE_MESSAGE
+    elif material.release:
+        template = UNREAD_RELEASE_MESSAGE
+    package = material.package or {}
     text = template.format(
         repo=material.repo,
         pr=material.pr,
@@ -3898,6 +4070,7 @@ def first_message(material: Material) -> dict[str, object]:
         tag=material.tag,
         since=material.since,
         root=material.root,
+        package_pr=package.get("pr"),
         version=f" It releases version {material.version}." if material.version else "",
     )
     text += held_message(material)
@@ -4380,6 +4553,12 @@ def review(
         "since": material.since or None,
         "tag": material.tag,
         **({"root": material.root} if material.root is not None else {}),
+        **({"package": material.package} if material.package is not None else {}),
+        **(
+            {"package_unread": material.package_unread}
+            if material.package_unread is not None
+            else {}
+        ),
         **built,
     }
     outcome.repo, outcome.pr, outcome.head = material.repo, material.pr, material.head
@@ -4591,13 +4770,16 @@ class Budget:
         return min(self.call, left)
 
 
-def _answer(what: str, args: Sequence[str], *, graphql: bool, budget: Budget) -> object:
+def _answer(
+    what: str, args: Sequence[str], *, graphql: bool, budget: Budget, missing: bool = False
+) -> object:
     """The parsed answer of one call of ``gh`` reading ``what``, within the time of ``budget``.
 
     A call that does not run, does not come back in its time or ends with an error, an answer
     that does not parse and a GraphQL answer with errors raise GateError naming ``what`` and the
     class of the error alone: its HTTP status, the type of the GraphQL error, or how the call or
-    the answer failed, never the message of the upstream, since the job log is public.
+    the answer failed, never the message of the upstream, since the job log is public. With
+    ``missing``, an answer of HTTP 404 is None, a thing that GitHub does not find.
     """
     seconds = budget.seconds(what)
     try:
@@ -4626,6 +4808,8 @@ def _answer(what: str, args: Sequence[str], *, graphql: bool, budget: Budget) ->
         raise GateError(f"reading {what} failed: GraphQL {kind}")
     if proc.returncode != 0:
         status = HTTP_STATUS.search(proc.stderr.decode("utf-8", errors="replace"))
+        if missing and status and status.group(1) == "404":
+            return None
         kind = f"HTTP {status.group(1)}" if status else f"gh exited {proc.returncode}"
         raise GateError(f"reading {what} failed: {kind}")
     if data is None:
@@ -4800,7 +4984,9 @@ def release_tag_reachable(repo: str, sha: str, budget: Budget) -> bool:
     compared with the commit, the highest release version first, until one is reachable from it:
     a tag on the commit, or one that GitHub's comparison finds the commit ahead of or identical
     with. A tag on a branch that the default branch never merged is not reachable (step 4 of
-    .github 0.6.0, .github#166).
+    .github 0.6.0, .github#166), and neither is a tag on another history, whose comparison GitHub
+    answers with a 404 after the read of the tags showed that the token reads the repository
+    (fix round 1 of #200).
     """
     what = "the tags of the repository"
     tags: list[tuple[str, str]] = []
@@ -4829,7 +5015,9 @@ def release_tag_reachable(repo: str, sha: str, budget: Budget) -> bool:
             return True
         what = f"the comparison of the tag {printable(name)} with the commit"
         endpoint = f"repos/{repo}/compare/{tagged}...{sha}?per_page=1"
-        data = _answer(what, ["api", endpoint], graphql=False, budget=budget)
+        data = _answer(what, ["api", endpoint], graphql=False, budget=budget, missing=True)
+        if data is None:
+            continue
         status = data.get("status") if isinstance(data, dict) else None
         if not isinstance(status, str):
             raise _shape(what)
@@ -4853,12 +5041,19 @@ NOT_JUDGED = "range gate: no run, since"
 
 
 def range_decision(
-    event: str, repo: str, sha: str, ref: str, default: str, budget: Budget
+    event: str,
+    repo: str,
+    sha: str,
+    ref: str,
+    default: str,
+    budget: Budget,
+    known: dict[str, bool] | None = None,
 ) -> tuple[bool, str, str]:
     """Whether the range is judged, the pull request that made ``sha``, and the sentence why.
 
     The pull request is its number, or ``''`` where no merge made the commit. A read that fails
-    or outlasts ``budget`` raises GateError.
+    or outlasts ``budget`` raises GateError. ``known`` gets ``reachable`` where the decision read
+    whether a release tag is reachable, so that the gate reads it once.
     """
     if not (REPO_NAME.fullmatch(repo) and SHA.fullmatch(sha)):
         raise GateError("the event names no repository and commit that the gate can read")
@@ -4894,7 +5089,11 @@ def range_decision(
         return True, pr, f"{JUDGED} {milestone} of #{pr} has no open step."
     closed = closing_issues(repo, pull.number, budget)
     left = [step for step in steps if step not in closed]
-    if left and not release_tag_reachable(repo, sha, budget):
+    if left:
+        reachable = release_tag_reachable(repo, sha, budget)
+        if known is not None:
+            known["reachable"] = reachable
+    if left and not reachable:
         # Without a release tag every merged step is judged, each on its own change, so a
         # package that never releases is judged whole (step 4 of .github 0.6.0, .github#166).
         why = (
@@ -4914,7 +5113,10 @@ def range_gate(summary: str | None) -> int:
     It reads the environment of its step, the caller's event (``EVENT``, ``SHA``, ``REPO``,
     ``REF``, ``DEFAULT_BRANCH``) and the workflow's token (``GH_TOKEN``), and writes ``run`` and
     ``pr`` to the step's outputs and one sentence of what it decided and why to the log and the
-    job summary; it exits 1 where it cannot decide, and ``run`` is never ``true`` then.
+    job summary; it exits 1 where it cannot decide, and ``run`` is never ``true`` then. Where it
+    judges the range, it writes ``alone`` as ``true`` where no release tag is reachable from the
+    commit, so the job's group holds the commit and no newer run cancels this one (fix round 1 of
+    #200); a read of the tags that fails fails the gate as every read does.
 
     A dispatch always judges the range, on any ref, and ``pr`` names the pull request whose
     merge made the commit where there is one; it asks once. A push judges it where it is to the
@@ -4935,22 +5137,31 @@ def range_gate(summary: str | None) -> int:
     budget = Budget(
         gate_limit(CALL_LIMIT_ENV, GATE_CALL_SECONDS), gate_limit(TOTAL_LIMIT_ENV, GATE_SECONDS)
     )
+    known: dict[str, bool] = {}
+    repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
     try:
         run, pr, line = range_decision(
             os.environ.get("EVENT", ""),
-            os.environ.get("REPO", ""),
-            os.environ.get("SHA", ""),
+            repo,
+            sha,
             os.environ.get("REF", ""),
             os.environ.get("DEFAULT_BRANCH", ""),
             budget,
+            known,
         )
+        # A run without a release tag judges its own commit alone, so no newer run of another
+        # commit may cancel it: `alone` puts the commit into its group (fix round 1 of #200).
+        if run and "reachable" not in known:
+            known["reachable"] = release_tag_reachable(repo, sha, budget)
     except GateError as exc:
         _output("run", "false")
         _output("pr", "")
+        _output("alone", "false")
         _say(f"{NOT_JUDGED} {exc}.", summary)
         return 1
     _say(line, summary)
     _output("pr", pr)
+    _output("alone", "true" if run and not known["reachable"] else "false")
     _output("run", "true" if run else "false")
     return 0
 
@@ -5221,6 +5432,10 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     # change (step 4 of .github 0.6.0): ``root`` is a first release's first commit.
     root = judged.get("root")
     root = root if isinstance(root, str) and SHA.fullmatch(root) else None
+    # A first release's package, from the first parent of its earliest merge (fix round 1 of #200).
+    package = judged.get("package")
+    readable = isinstance(package, dict) and SHA.fullmatch(str(package.get("commit") or ""))
+    package = package if readable and isinstance(package.get("pr"), int) else None
     none_line, unread_line = NONE_LINE, UNREAD_LINE
     if judged.get("kind") == RANGE_KIND:
         whole = "the range"
@@ -5251,6 +5466,20 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             "from the base"
         )
         none_line = unread_line = FIRST_NONE_LINE
+    elif judged.get("release") and package is not None:
+        what = (
+            f"the commits of the package from https://github.com/{repo}/commit/"
+            f"{package['commit']}, the first parent of the merge of #{package['pr']}, the "
+            "earliest of its milestone, to the head, since no release tag is reachable from the "
+            "base"
+        )
+        none_line = unread_line = PACKAGE_NONE_LINE
+    elif judged.get("release") and isinstance(judged.get("package_unread"), str):
+        what = (
+            "the pull request's own diff alone, since no release tag is reachable from the base "
+            "and the package could not be read: the package's earlier commits were not read"
+        )
+        none_line, unread_line = PULL_NONE_LINE, PULL_UNREAD_LINE
     elif judged.get("release"):
         what = "the pull request's own diff, since no release tag is reachable from the base"
     else:
@@ -5314,7 +5543,7 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             for finding in items:
                 number += 1
                 lines.append(f"{number}. {_described(finding, whole)} {became(finding)}")
-    from_first = root is not None and whole == "the pull request" and bool(judged.get("release"))
+    from_first = whole == "the pull request" and judged_whole_package(judged)
     lines += ["", run_line(head, findings, from_first=from_first)]
     return redact("\n".join(lines) + "\n"), ready
 

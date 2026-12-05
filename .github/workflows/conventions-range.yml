@@ -27,6 +27,7 @@ jobs:
     outputs:
       run: ${{ steps.gate.outputs.run }}
       pr: ${{ steps.gate.outputs.pr }}
+      alone: ${{ steps.gate.outputs.alone }}
     steps:
       - name: Check out the script for the gate from xippios/.github
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +59,7 @@ jobs:
       pull-requests: write
       checks: read
     concurrency:
-      group: conventions-range-${{ github.repository }}-${{ github.ref }}
+      group: conventions-range-${{ github.repository }}-${{ github.ref }}${{ needs.gate.outputs.alone == 'true' && format('-{0}', github.sha) || '' }}
       cancel-in-progress: true
     steps:
       - name: Check out the script for the key from xippios/.github
