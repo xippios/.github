@@ -961,8 +961,8 @@ def test_a_patch_release_against_a_release_branch_names_no_commit(
 ) -> None:
     """A release branch cut at the tag, a step merged there and the patch release on it: the
     default branch holds none of the range, so every commit of it reads as the pull request's
-    own, by the letter of .github#152, which names the default branch (finding 6 of the review
-    of #154, left to the human)."""
+    own, by the letter of .github#152, which names the default branch, and the answer of
+    .github#191, which keeps the rule there (finding 6 of the review of #154, .github#155)."""
     ws, shas = make_line(tmp_path)
     git(ws, "checkout", "-q", "-b", "release-0.1", shas["first"])
     git(ws, "checkout", "-q", "-b", "patch-1", "release-0.1")

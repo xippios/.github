@@ -76,14 +76,17 @@ LABELS = ["sdk-usda-psd: docs/conventions.md", "sdk-core: docs/conventions.md"]
 # Step 4 of .github 0.6.0 replaced UNTAGGED_MESSAGE, the pull request's own diff, with
 # FIRST_RELEASE_MESSAGE: a first release judges every commit from the first one (.github#177).
 # Fix round 1 of #200 added PACKAGE_RELEASE_MESSAGE, the commits of the release's package, and
-# UNREAD_RELEASE_MESSAGE, its own diff where the package could not be read.
+# UNREAD_RELEASE_MESSAGE, its own diff where the package could not be read. Step 5 of .github
+# 0.6.0 changed the instructions, whose item 2 keeps the rule on held commits to the default
+# branch (.github#155), and the three first messages of a first release, which read the tag from
+# the head below the release's version (.github#133).
 PULL_REQUEST_TEXTS = {
-    "INSTRUCTIONS": "c5930e31fe8c2b37df82453e7ca43fb2b7fad7127262372be219f8c65e44000a",
+    "INSTRUCTIONS": "95f328f950584ddf12602f5adba4c39289e46596328582a89cf1a1eec632776d",
     "FIRST_MESSAGE": "638c83c4687ee9d60c56f5c9895836dd0b4cd3141ee8f18194b01caaa5d193ca",
     "RELEASE_MESSAGE": "c8891680e57375b08676e8d571571bb18e6c8eb2d3651bf286246a241e996d27",
-    "FIRST_RELEASE_MESSAGE": "c388f7bfb8d88118ddca32ef5ccdc7da9a1965018b025985f0bf277a0afa3aa1",
-    "PACKAGE_RELEASE_MESSAGE": "002b651b27510b3f0fb1a33754e91064902fcd7bf337f8fe12963634779ba235",
-    "UNREAD_RELEASE_MESSAGE": "eb52db9a08bf224e3e7c1146c2783445a8463167d710769cee9e549b6e0513d8",
+    "FIRST_RELEASE_MESSAGE": "33a0fb6f983dabc76b493bd0b1d6c760ce7f1356262b8d5dab12a81c4fd64f27",
+    "PACKAGE_RELEASE_MESSAGE": "46b7973bfd21740a4dd94fb7354533f38797e868ee1b6d948114688b9fe5969d",
+    "UNREAD_RELEASE_MESSAGE": "d11d550a49afa7bbed8454c5be53e0d632f523174d4352f372282c9ac8458cb8",
     "EARLIER_MESSAGE": "51b77f5d6ead3b26ef6162497646f1ca2782d2a062c51a8c9e4b831e5f8a3c8b",
     "HELD_MESSAGE": "83f790969af25006dd1c418c9e38aea0a32cd4921812cd2242cb3ca748d4fbee",
     "HELD_MANY_MESSAGE": "d126f67dcafb9552fbc9e36bb5a11614dcb1adc4d7a52b2eb31bd97866a97753",
@@ -100,9 +103,11 @@ TOOLS_DIGEST = "7c0837d21037ac527e4d557e01cfc2e58470130cfc92f3e2a66b668354774822
 # description of `reason` says the carried case. Step 3 of .github 0.6.0 changed the
 # instructions, whose item 2 asks for the fixed test in a range's words and whose item 5 asks
 # for it in `quote_test`, and the tools, which carry that field (.github#192). Fix round 1 of
-# #199 changed the tools' `written` again, and left the instructions word for word.
+# #199 changed the tools' `written` again, and left the instructions word for word. Step 5 of
+# .github 0.6.0 changed the instructions, whose item 2 keeps the rule on held commits to the
+# default branch for a range dispatched on a release branch (.github#155).
 RANGE_TEXTS = {
-    "RANGE_INSTRUCTIONS": "975acb0412db0afb6ec430820256d306a6ec3b41925d7535c057114ace6037e6",
+    "RANGE_INSTRUCTIONS": "fc96211a6fd3b095dc959a0080d7fd3cef0f65e01261181b83daabf8c0dafd09",
     "RANGE_MESSAGE": "6d4ed76c302fbd06cf9ce9a7f481bf88e30ac5996fdf5d295c5d3c9a66192b4a",
     "UNTAGGED_RANGE_MESSAGE": "c2d9cf7dd74463aadd9c0806d2cf09330adbc2d903db9f7cf82bb3cc2fc99d72",
     "PARENTLESS_RANGE_MESSAGE": "fa4b2a35f41381f4357352eb3ccfe0db7340b068cd87ce4fff50ec138d24297a",

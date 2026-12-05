@@ -396,7 +396,8 @@ def test_a_release_pr_is_named_with_its_range(workspace: Path) -> None:
     meta_file.write_text(json.dumps(meta))
     text = fr.first_message(fr.load_material(workspace, workspace / ".review"))["content"]
     assert text.startswith(f"Review the release pull request {REPO}#11:")
-    assert "No release tag is reachable from the base, so this is a first release" in text
+    first = "No release tag before this release is reachable from the head, so this is a first"
+    assert f"{first} release" in text
     assert f"from the first commit {'f' * 40}" in text
 
     # The version the title or the head's pyproject.toml names (.github#47).
@@ -407,7 +408,7 @@ def test_a_release_pr_is_named_with_its_range(workspace: Path) -> None:
         text = fr.first_message(material)["content"]
         assert text.startswith(
             f"Review the release pull request {REPO}#11: base {BASE}, head {HEAD}. It releases "
-            "version 0.6.4. " + ("The range is " if tag else "No release tag is reachable ")
+            "version 0.6.4. " + ("The range is " if tag else "No release tag before this release ")
         )
         assert fr.system_prompt(material, fr.MAX_TURNS) == plain
 
@@ -2915,8 +2916,8 @@ def test_a_release_pr_without_a_tag_judges_every_commit_from_the_first_one(
     assert meta["tag"] is None
     assert (meta["since"], meta["root"]) == (None, first)
     assert actions["summary"].read_text().splitlines()[0] == (
-        "conventions: a first release: no release tag is reachable from the base, so the review "
-        f"judges every commit from the first commit {first} to the head"
+        "conventions: a first release: no release tag before this release is reachable from the "
+        f"head, so the review judges every commit from the first commit {first} to the head"
     )
 
 

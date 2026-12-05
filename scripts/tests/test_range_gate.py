@@ -1062,7 +1062,7 @@ def test_a_tag_that_the_commit_does_not_reach_counts_for_nothing(
     tmp_path: Path, status: str
 ) -> None:
     """A tag on a branch that the default branch never merged is not reachable from the commit,
-    as `git describe` of the job `range` does not reach it."""
+    as it is no ancestor of the commit to the job `range` (step 5 of .github 0.6.0)."""
     gate = run_gate(tmp_path, compare=[ok({"status": status})], **LEFT_OPEN)
     judged(gate, alone="true")
     assert one_sentence(gate) == UNTAGGED
@@ -1183,8 +1183,8 @@ NO_COMMON_ANCESTOR = {"exit": 1, "stderr": "gh: No common ancestor between e and
 
 def test_a_tag_on_another_history_is_not_reachable(tmp_path: Path) -> None:
     """GitHub answers the comparison of two commits without a common ancestor with a 404, after
-    its read of the tags showed that the token reads the repository: no tag is reachable, as
-    `git describe` of the job `range` finds none, and the gate ends green."""
+    its read of the tags showed that the token reads the repository: no tag is reachable, as the
+    job `range` finds no ancestor of the commit among the tags, and the gate ends green."""
     gate = run_gate(tmp_path, compare=[NO_COMMON_ANCESTOR], **LEFT_OPEN)
     judged(gate, alone="true")
     assert one_sentence(gate) == UNTAGGED
