@@ -1877,8 +1877,9 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     no other-pyproject.toml), and `api repos/…/contents/…?ref=<ref>` at-<ref>.md, else
     DOCUMENT, or a 404 (api-fail, or missing-<ref>), or fail-<ref>'s error. Where `private`
     holds a token, every `api repos/…` call with another GH_TOKEN is a 404 first, as GitHub
-    answers for a private repository. Each call's GH_TOKEN goes to tokens, a line per call,
-    and a call that sees DOCUMENTS_READ_TOKEN in its environment to leaked."""
+    answers for a private repository. `api graphql` prints milestone.json, else fails. Each
+    call's GH_TOKEN goes to tokens, a line per call, and a call that sees DOCUMENTS_READ_TOKEN in
+    its environment to leaked."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "pr.json").write_text(PR_JSON)
@@ -1905,6 +1906,7 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         'if [ -f "$here/api-fail" ] || [ ! -f "$here/other-pyproject.toml" ]; then '
         f'{not_found} fi; cat "$here/other-pyproject.toml" ;;\n'
         '  "api repos/"*"/check-runs?"*) echo \'{"total_count": 0, "check_runs": []}\' ;;\n'
+        '  "api graphql "*) cat "$here/milestone.json" ;;\n'
         '  "api repos/"*"/git/trees/"*) [ -f "$here/tree.json" ] && '
         f'{{ cat "$here/tree.json"; exit 0; }}; {not_found} ;;\n'
         f'  "api repos/"*) [ -f "$here/api-fail" ] && {{ {not_found} }}; ref=${{2##*ref=}}; '
@@ -2895,8 +2897,11 @@ def test_a_release_pr_without_a_tag_judges_every_commit_from_the_first_one(
     tmp_path: Path, fake_gh: Path, actions: dict[str, Path]
 ) -> None:
     """A first release ships every commit since the first, as a later one ships every commit
-    since its tag (step 4 of .github 0.6.0, .github#177)."""
+    since its tag (step 4 of .github 0.6.0, .github#177), where its milestone holds no merge."""
     ws, first, base, head = make_release_checkout(tmp_path, tag=None)
+    pulls = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    milestone = {"data": {"repository": {"pullRequest": {"milestone": {"pullRequests": pulls}}}}}
+    (fake_gh / "milestone.json").write_text(json.dumps(milestone))
     assert prepare(REPO, ws, base, head, "--release") == 0
     review = ws / ".review"
     diff = (review / "diff.patch").read_text()

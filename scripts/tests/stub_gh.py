@@ -11,7 +11,11 @@ runs that `checks` names for that commit, none where it names none or where the 
 `checks`, and `sleep` seconds pass first; on a commit's `pulls` it prints the pull requests that
 `pulls` names for it; on a pull request's comments it prints the pages that `pr_comments` names
 for its number, else those of `comments`. `checks` as `None`, or a commit's runs as `None`,
-fails the call."""
+fails the call.
+
+For a first release (fix round 1 of #200): `api graphql` prints the page of the merged pull
+requests of the release pull request's milestone that its cursor `c<n>` asks for, from
+`milestone_pulls`, and fails where the test gave none."""
 
 import json
 import sys
@@ -35,6 +39,13 @@ if args[:2] == ["pr", "view"]:
     sys.exit(0)
 if args[:1] != ["api"]:
     sys.exit("stub: no call it knows")
+if args[1:2] == ["graphql"]:
+    pages = answers.get("milestone_pulls")
+    if pages is None:
+        sys.exit("gh: Server Error (HTTP 502)")
+    cursor = next((arg[7:] for arg in args if arg.startswith("cursor=")), "")
+    print(json.dumps(pages[int(cursor[1:]) if cursor else 0]))
+    sys.exit(0)
 endpoint = next(arg for arg in args if arg.startswith("repos/"))
 if "--method" in args:
     method = args[args.index("--method") + 1]

@@ -75,11 +75,15 @@ LABELS = ["sdk-usda-psd: docs/conventions.md", "sdk-core: docs/conventions.md"]
 # changed item 2 and the tools' `written` again: a carrier's answer speaks of the whole range.
 # Step 4 of .github 0.6.0 replaced UNTAGGED_MESSAGE, the pull request's own diff, with
 # FIRST_RELEASE_MESSAGE: a first release judges every commit from the first one (.github#177).
+# Fix round 1 of #200 added PACKAGE_RELEASE_MESSAGE, the commits of the release's package, and
+# UNREAD_RELEASE_MESSAGE, its own diff where the package could not be read.
 PULL_REQUEST_TEXTS = {
     "INSTRUCTIONS": "c5930e31fe8c2b37df82453e7ca43fb2b7fad7127262372be219f8c65e44000a",
     "FIRST_MESSAGE": "638c83c4687ee9d60c56f5c9895836dd0b4cd3141ee8f18194b01caaa5d193ca",
     "RELEASE_MESSAGE": "c8891680e57375b08676e8d571571bb18e6c8eb2d3651bf286246a241e996d27",
     "FIRST_RELEASE_MESSAGE": "c388f7bfb8d88118ddca32ef5ccdc7da9a1965018b025985f0bf277a0afa3aa1",
+    "PACKAGE_RELEASE_MESSAGE": "002b651b27510b3f0fb1a33754e91064902fcd7bf337f8fe12963634779ba235",
+    "UNREAD_RELEASE_MESSAGE": "eb52db9a08bf224e3e7c1146c2783445a8463167d710769cee9e549b6e0513d8",
     "EARLIER_MESSAGE": "51b77f5d6ead3b26ef6162497646f1ca2782d2a062c51a8c9e4b831e5f8a3c8b",
     "HELD_MESSAGE": "83f790969af25006dd1c418c9e38aea0a32cd4921812cd2242cb3ca748d4fbee",
     "HELD_MANY_MESSAGE": "d126f67dcafb9552fbc9e36bb5a11614dcb1adc4d7a52b2eb31bd97866a97753",
