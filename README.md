@@ -216,18 +216,18 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     setting. A pull request from a fork or of Dependabot gets no secret, and the Gate below
     ends it before any read.
   - **The range**: on a release pull request the review judges everything from the last release
-    tag to the head, since the pull request's own diff is the CHANGELOG and the bump. The last
-    release tag is the highest release tag, `v` and a release version, below the version that
-    the release ships where the run knows it, that is an ancestor of the head, as coordinate's
-    review of a release pull request finds it, and no longer the nearest tag by the count of
-    commits that `git describe` named (https://github.com/xippios/.github/issues/133). The two
-    part where the branch of an older line, with its patch's tag, is merged into the default
-    branch: the nearest tag is then the patch's, and the highest the release's. A tag of the
-    release itself, pushed before its merge, is not where its range starts. Where the run knows
-    no version, as where neither the title nor the head's `pyproject.toml` names one, every
-    release tag counts. A release pull request's last release is never a tag on its own head,
-    whether the run knows its version or not: it is judged from the highest release tag that
-    the head is ahead of. Without a tag it is a first release, and the review judges the
+    tag to the head, since the pull request's own diff is the CHANGELOG and the bump. Where the
+    run knows the version that the release ships, the last release tag is the highest release
+    tag, `v` and a release version, below that version and reachable from the head, as
+    coordinate's review of a release pull request finds it, and no longer the nearest tag by the
+    count of commits that `git describe` named (https://github.com/xippios/.github/issues/133).
+    The two part where the branch of an older line, with its patch's tag, is merged into the
+    default branch: the nearest tag is then the patch's, and the highest the release's. A tag of
+    the release itself, pushed before its merge, is not where its range starts. Where the run
+    knows no version, as where neither the title nor the head's `pyproject.toml` names a release
+    version, the last release tag is the highest release tag reachable from the base, so a tag
+    on a commit that the pull request adds, its head's among them, is never where its range
+    starts. Without a tag it is a first release, and the review judges the
     commits of its package: from the first parent of the earliest merge of a pull request of the
     release pull request's milestone on the head's first-parent line to the head, so the code of
     the package is read once before it releases, in a new repository and in a repository with

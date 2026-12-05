@@ -16,10 +16,11 @@ and without uv; the review imports ``anthropic`` where it calls the API.
 - ``prepare`` writes the material the review judges to ``.review/`` in the checkout of the
   pull request's head, after emptying it: ``diff.patch`` and ``log.txt`` of the range (merge
   base to head; on a release pull request, ``--release``, from the last release tag, the highest
-  below the version it ships that is an ancestor of the head, ``last_release`` (step 5 of
-  .github 0.6.0), or without one, a first release's, the commits of its package from the first
-  parent of its milestone's earliest merge, else every commit from the first one, step 4 of
-  .github 0.6.0 and its fix round 1), ``pr.json`` and
+  below the version it ships that is an ancestor of the head, or of the base where the run knows
+  no version, ``last_release`` (step 5 of .github 0.6.0 and its fix round 2), or without one, a
+  first release's, the commits of its package from the first parent of its milestone's earliest
+  merge, else every commit from the first one, step 4 of .github 0.6.0 and its fix round 1),
+  ``pr.json`` and
   ``checks.json`` (by ``gh``), ``meta.json`` (the coordinates and the range, for ``review``,
   and on a release pull request the version it ships, read from its title, else from the
   ``[project]`` version of the head's ``pyproject.toml``),
@@ -471,7 +472,8 @@ FIRST_NONE_LINE = (
     "first one was judged."
 )
 # Where the job summary of a first release starts: the last release tag is read from the head,
-# below the release's version (step 5 of .github 0.6.0, .github#133).
+# below the release's version, or from the base where the run knows none, whose tags are those
+# before this release (step 5 of .github 0.6.0, .github#133, and its fix round 2).
 FIRST_RELEASE_NOTICE = (
     "conventions: a first release: no release tag before this release is reachable from the head"
 )
@@ -1358,6 +1360,16 @@ def _object_type(workspace: Path, ref: str, path: str) -> str | None:
     return proc.stdout.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else None
 
 
+def release_ceiling(version: str | None) -> tuple[int, ...] | None:
+    """The release that ``version`` names, below which its last release tag lies; or None.
+
+    None where ``version`` is None or no release version, such as a pre-release's, which sets no
+    ceiling, so a release pull request reads its last release tag from the base.
+    """
+    ceiling = RELEASE_TAG.fullmatch(f"v{version}") if version is not None else None
+    return _release(ceiling.group(1)) if ceiling else None
+
+
 def releases_below(tags: Iterable[str], version: str | None = None) -> list[str]:
     """The release tags among ``tags`` below ``v<version>``, highest first.
 
@@ -1368,8 +1380,7 @@ def releases_below(tags: Iterable[str], version: str | None = None) -> list[str]
     (coordinate-core#1366, step 5 of .github 0.6.0, .github#133). Release versions compare as
     ``_compare`` compares them, and two tags of one version by their names.
     """
-    ceiling = RELEASE_TAG.fullmatch(f"v{version}") if version is not None else None
-    top = _release(ceiling.group(1)) if ceiling else None
+    top = release_ceiling(version)
     found: dict[str, tuple[int, ...]] = {}
     for tag in tags:
         match = RELEASE_TAG.fullmatch(tag)
@@ -1394,8 +1405,9 @@ def last_release(
     comparison (``release_tag_reachable``), as coordinate's review of a release pull request
     does. It takes the place of the nearest tag by the count of commits that ``git describe``
     named, which parts from it where the branch of an older line, with its patch's tag, is
-    merged into the default branch. ``prepare`` leaves out the tags of the head itself, so a
-    release pull request's last release is never a tag on its own head (fix round 1 of #203).
+    merged into the default branch. ``prepare`` asks of the head where the run knows the
+    release's version, and of the base where it knows none, so a tag on a commit that the pull
+    request adds, its head's among them, is never where its range starts (fix round 2 of #203).
     The gate and ``prepare_range`` count a tag of the commit, where the range ends with nothing
     to judge, so a newer run that cancels it cancels no judgment.
     """
@@ -1405,24 +1417,15 @@ def last_release(
     return None
 
 
-def last_release_tag(
-    workspace: Path, commit: str, version: str | None = None, *, on_commit: bool = True
-) -> str | None:
+def last_release_tag(workspace: Path, commit: str, version: str | None = None) -> str | None:
     """The last release tag of ``commit`` below ``version`` (``last_release``); None for none.
 
     The tags are those of the checkout whose name ``TAG_MATCH`` takes, and a tag is on the line
     where git's ``merge-base --is-ancestor`` finds it an ancestor of ``commit``, the commit itself
-    among them unless ``on_commit`` is false. A tag that git cannot compare, such as one of no
-    commit, is none.
+    among them. A tag that git cannot compare, such as one of no commit, is none.
     """
     listed = _git(workspace, "tag", "--list", TAG_MATCH)
     tags = listed.decode("utf-8", errors="replace").split()
-    if not on_commit:
-        # A release pull request's last release is never a tag on its own head (fix round 1 of
-        # #203): `--points-at` names a lightweight tag of the commit and an annotated one alike.
-        held = _git(workspace, "tag", "--points-at", commit, "--list", TAG_MATCH)
-        own = set(held.decode("utf-8", errors="replace").split())
-        tags = [tag for tag in tags if tag not in own]
 
     def on_line(tag: str) -> bool:
         # 0 is git's word for an ancestor; 1 for none, and any other answer is none too.
@@ -2420,12 +2423,15 @@ def prepare(
     if release:
         # The version it ships, before the tag: the last release tag is the highest below it
         # that is an ancestor of the head, as coordinate's review finds it (step 5 of .github
-        # 0.6.0, .github#133), and never a tag on the head itself, which a release pushed before
-        # its merge or a version the run does not know would take (fix round 1 of #203).
+        # 0.6.0, .github#133). Without a release version there is no ceiling, and a tag on a
+        # commit that the pull request adds, pushed before its merge, would be its start: the
+        # tag is then the highest that is an ancestor of the base, the line it merges into, as
+        # it was read before this step (fix round 2 of #203).
         version, source = release_version(_pr_title(pr_json)), "the title"
         if version is None or not VERSION.fullmatch(version):
             version, source = head_version(workspace, head), "the head's pyproject.toml"
-        tag = last_release_tag(workspace, head, version, on_commit=False)
+        line = head if release_ceiling(version) is not None else base
+        tag = last_release_tag(workspace, line, version)
         if tag is not None:
             since = _git(workspace, "rev-parse", f"{tag}^{{commit}}").decode().strip()
         else:
@@ -6011,7 +6017,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=(
             "a release PR: name its version from the title, else from the head's pyproject.toml, "
             "and judge the range from the last release tag, the highest below that version that "
-            "is an ancestor of the head"
+            "is an ancestor of the head, or without a version the highest that is an ancestor of "
+            "the base"
         ),
     )
 
