@@ -470,6 +470,11 @@ FIRST_NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit from the "
     "first one was judged."
 )
+# What a first release whose package could not be read says on its line `Judged:`, on every run.
+UNREAD_PACKAGE = (
+    "since no release tag is reachable from the base and the package could not be read: the "
+    "package's earlier commits were not read"
+)
 PACKAGE_NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so every commit of the "
     "package was judged."
@@ -2375,6 +2380,13 @@ def prepare(
         _notice(built_notice(built, "the head"), summary)
         since = built.commit
         diff, log = (f"{since}...{head}",), (f"{since}..{head}",)
+        if package_unread is not None:
+            # A later run of an unread package still says so (fix round 2 of #200).
+            _notice(
+                f"conventions: a first release: its package could not be read ({package_unread}), "
+                "so the package's earlier commits are not read",
+                summary,
+            )
     elif root is not None:
         _notice(
             "conventions: a first release: no release tag is reachable from the base, so the "
@@ -5436,6 +5448,9 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     package = judged.get("package")
     readable = isinstance(package, dict) and SHA.fullmatch(str(package.get("commit") or ""))
     package = package if readable and isinstance(package.get("pr"), int) else None
+    unread_kinds = (root, package, judged.get("tag"))
+    package_unread = bool(judged.get("release")) and all(kind is None for kind in unread_kinds)
+    package_unread = package_unread and isinstance(judged.get("package_unread"), str)
     none_line, unread_line = NONE_LINE, UNREAD_LINE
     if judged.get("kind") == RANGE_KIND:
         whole = "the range"
@@ -5474,11 +5489,8 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             "base"
         )
         none_line = unread_line = PACKAGE_NONE_LINE
-    elif judged.get("release") and isinstance(judged.get("package_unread"), str):
-        what = (
-            "the pull request's own diff alone, since no release tag is reachable from the base "
-            "and the package could not be read: the package's earlier commits were not read"
-        )
+    elif package_unread:
+        what = f"the pull request's own diff alone, {UNREAD_PACKAGE}"
         none_line, unread_line = PULL_NONE_LINE, PULL_UNREAD_LINE
     elif judged.get("release"):
         what = "the pull request's own diff, since no release tag is reachable from the base"
@@ -5493,6 +5505,8 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             at = f"https://github.com/{repo}/commit/{built['commit']}"
             end = "this commit, before their release" if whole == "the range" else "the head"
             what = f"the commits from {at} to {end}"
+            # A run built on a run of an unread package still says so (fix round 2 of #200).
+            what += f", {UNREAD_PACKAGE}" if package_unread else ""
             verdict_word = "ready" if built.get("ready") is True else "not ready"
             built_line = BUILT_LINE.format(run=run_named(built), commit=at, verdict=verdict_word)
         else:

@@ -227,7 +227,8 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     first commit to the head, the head's whole tree against the empty tree, the first commit
     being the root of the head's first-parent line. Where the milestone's pull requests cannot
     be read, it judges the pull request's own diff, and the job summary, the first message and
-    the comment say that the package's earlier commits were not read. Otherwise the three name
+    the comment say that the package's earlier commits were not read. A later run that builds
+    on such a run still says so in its job summary and its comment. Otherwise the three name
     the commit the range starts from. Any other pull request is judged on its own diff, merge
     base to head. The head is checked out
     with its full history, which brings the default branch, where the README and its documents
