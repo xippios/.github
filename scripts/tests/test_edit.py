@@ -653,3 +653,32 @@ def test_the_readme_says_what_an_edit_judges() -> None:
         "`--edited body` or `--edited title`",
     ):
         assert sentence in text, sentence
+
+
+# --- what stands for any other run ----------------------------------------------------------------
+
+
+def test_any_other_event_is_judged_as_before(tmp_path: Path, gh, actions, edited) -> None:
+    """A push, an opening or a reopening carries no edit: the run is the one before the step."""
+    ws, shas = make_release(tmp_path)
+    gh(answers(view=pull_request([pr_comment(pr_body(shas["head"], "not ready", [RANGE]))])))
+    edited({}, action="synchronize")
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    assert "edit" not in meta_of(ws)
+    assert not [line for line in summary_of(actions) if "an edit" in line]
+
+
+def test_kept_is_no_state_of_a_review_that_judges_the_range(
+    tmp_path: Path, gh, actions, api
+) -> None:
+    ws, shas = make_release(tmp_path)
+    gh(answers(view=pull_request([pr_comment(pr_body(shas["m3"], "ready", [COMMITTED]))])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    client = api(
+        message([judged_by(earlier=[state(1, "kept")])]),
+        message([judged_by(earlier=[state(1, "fixed")])]),
+    )
+    code, _verdict = review_of(ws, tmp_path)
+    result = client.messages.requests[1]["messages"][-1]["content"][0]
+    assert result["content"].startswith("invalid verdict: state must be fixed, decided or open")
+    assert code == 0
