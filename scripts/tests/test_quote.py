@@ -60,6 +60,12 @@ RULE = "Every change of `src/` comes with its test, in the same commit."
 CORE_RULE = "A changelog entry never names a commit."
 MISSING = "It does not block: it quotes no sentence of the document it names."
 NOT_FOUND = "It does not block: its quote was not found in the document it names."
+# The line of the fixed test under a finding that quotes a sentence (step 3 of .github 0.6.0), as
+# `finding` answers it, the last answer as its `blocking` reads, with no lines of the range here.
+ANSWERED = (
+    "   Test of the quote: whole with its subject, yes. Written by the judged range, yes. Names "
+    "the case, {}."
+)
 # The upstream's message, which no line carries (.github#121). It names no balance: a message
 # that names it refuses the key, whatever the status of its error (.github#163).
 UPSTREAM = "Your organization is over its usage limit; go to the billing page."
@@ -74,10 +80,13 @@ def finding(
     line: int | None = 1,
 ) -> dict:
     """A finding as the judge gives it; ``quote`` None leaves the field out, as a finding given
-    before this step has it."""
+    before this step has it. One that quotes a sentence answers the fixed test of step 3 of
+    .github 0.6.0 as its ``blocking`` reads, so the test keeps the standing it is given with."""
     item = {"document": document, "file": file, "line": line, "blocking": blocking, "text": text}
     if quote is not None:
         item["quote"] = quote
+    if quote is not None and quote.strip():
+        item["quote_test"] = {"whole": True, "written": True, "named": blocking}
     return item
 
 
@@ -304,7 +313,11 @@ def test_a_blocking_finding_asked_again_in_vain_stays_as_one_that_does_not_block
         "`src/pkg/mod.py:1`. Blocks: no."
     )
     assert lines[item + 1] == f"   {line}"
-    assert lines[item + 2].startswith("2. ")
+    rest = lines[item + 2 :]
+    # A finding that quotes a sentence shows its answers under the note (step 3 of .github 0.6.0).
+    if quote:
+        assert rest.pop(0) == ANSWERED.format("yes")
+    assert rest[0].startswith("2. ")
     assert not any(entry.lstrip().startswith(">") for entry in lines)
     assert lines[0] == "<!-- style: reviews/conventions -->"
     assert lines[1].startswith("**Findings.** 2 findings, none blocking, at ")
@@ -441,18 +454,21 @@ def test_the_comment_shows_the_quote_under_its_finding_and_the_hidden_line_carri
         "`src/pkg/mod.py:1`. Blocks: yes."
     )
     assert lines[item + 1] == "   > Every change of `src/` comes with its test --> <b>now</b>."
-    assert lines[item + 2] == "2. **sdk-usda-psd: docs/conventions.md#tests** A note. Blocks: no."
-    assert lines[item + 3] == (
+    assert lines[item + 2] == ANSWERED.format("yes")
+    assert lines[item + 3] == "2. **sdk-usda-psd: docs/conventions.md#tests** A note. Blocks: no."
+    assert lines[item + 4] == (
         "3. **sdk-usda-psd: docs/conventions.md#tests** Another note. Blocks: no."
     )
     last = lines[-1]
     assert "<" not in last.removeprefix("<!--")
     run = json.loads(last.removeprefix("<!-- conventions-run: ").removesuffix(" -->"))
-    assert run["findings"] == [quoted, plain, {key: empty[key] for key in fr.FINDING_KEYS}]
+    # The hidden line carries the quote and no answers of the fixed test (step 3 of .github 0.6.0).
+    written = [fr.finding_fields(quoted), plain, {key: empty[key] for key in fr.FINDING_KEYS}]
+    assert run["findings"] == written
     assert "quote" not in run["findings"][1]
     read = fr.run_state("\n".join(lines))
     assert read is not None
-    assert read.findings == [quoted, plain, {key: empty[key] for key in fr.FINDING_KEYS}]
+    assert read.findings == written
 
 
 def test_a_finding_number_ten_keeps_its_quote_inside_its_item() -> None:
@@ -535,7 +551,8 @@ def test_an_earlier_verdict_file_without_quotes_reads_as_before(tmp_path: Path) 
     path.write_text(json.dumps({**data, "findings": [{**old, "since": "changed"}]}))
     assert fr.run_from_verdict(path, REPO, 7).findings == [old]
     path.write_text(json.dumps({**data, "findings": [{**finding(), "unquoted": "missing"}]}))
-    assert fr.run_from_verdict(path, REPO, 7).findings == [finding()]
+    # The answers of the fixed test stay in the file (step 3 of .github 0.6.0), as the mark does.
+    assert fr.run_from_verdict(path, REPO, 7).findings == [fr.finding_fields(finding())]
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -679,8 +696,10 @@ def test_the_judges_instructions_state_both_rules() -> None:
 def test_the_tool_asks_each_finding_for_its_quote(tools: list) -> None:
     schema = next(tool for tool in tools if tool["name"] == "submit_verdict")["input_schema"]
     item = schema["properties"]["findings"]["items"]
-    assert list(item["properties"]) == ["document", "file", "line", "blocking", "text", "quote"]
-    assert item["required"] == ["document", "file", "line", "blocking", "text", "quote"]
+    # Step 3 of .github 0.6.0 added the fixed test after the quote.
+    keys = ["document", "file", "line", "blocking", "text", "quote", "quote_test"]
+    assert list(item["properties"]) == keys
+    assert item["required"] == keys
     assert item["properties"]["quote"]["type"] == "string"
     assert "word for word" in item["properties"]["quote"]["description"]
 
@@ -837,15 +856,18 @@ def test_a_dry_run_prints_the_quote_and_the_line_of_a_finding_that_no_longer_blo
     assert fr.main(["dry-run", "--repo", REPO, "--pr", "7"]) == 1
     out = capsys.readouterr().out.splitlines()
     said = f"{OWN}#tests: The change has no test."
-    assert out[-4:] == [
+    assert out[-6:] == [
         f"src/pkg/mod.py:1 [blocking] {said}",
         # As the dry run prints every text: a backtick as its escape.
         f"   > {fr.printable(RULE)}",
+        # The answers of the fixed test, as the comment shows them (step 3 of .github 0.6.0).
+        ANSWERED.format("yes"),
         f"src/pkg/mod.py:1 [non-blocking] {said}",
         # A quote that does not stand is printed as no quote (fix round 1 of #148).
         f"   {NOT_FOUND}",
+        ANSWERED.format("yes"),
     ]
-    assert out[-5].startswith("conventions: verdict=not ready findings=2 blocking=1 ")
+    assert out[-7].startswith("conventions: verdict=not ready findings=2 blocking=1 ")
 
 
 # --- the README --------------------------------------------------------------------------
@@ -1083,6 +1105,8 @@ def test_a_quote_shows_only_where_its_document_holds_it(
         script = [[no_blocking(RULE, document="docs/conventions.md#tests", where=where)]]
     else:
         refused = {**no_blocking(HELD_NOT, where=where), "blocking": True}
+        # Its answers hold, so the fixed test makes it block and the script asks for its quote.
+        refused["quote_test"] = {**refused["quote_test"], "named": True}
         script = [[refused], [no_blocking(HELD_NOT, where=where)]]
     api(*(message([submit("not ready", findings)]) for findings in script))
     monkeypatch.setattr(fr, "_prepare", lambda args, summary: (ws, 2))
@@ -1101,13 +1125,17 @@ def test_a_quote_shows_only_where_its_document_holds_it(
     assert ("quote_stands" not in result["findings"][0]) is stands
     lines = comment_lines(result)
     item = next(n for n, line in enumerate(lines) if line.startswith("1. "))
+    # The answers of the fixed test show under a finding that quotes a sentence, whether its quote
+    # stands or not (step 3 of .github 0.6.0).
+    answered = ANSWERED.format("no")
     if stands:
-        assert lines[item + 1] == f"   > {RULE}"
-        assert printed[-1] == f"   > {fr.printable(RULE)}"
+        assert lines[item + 1 : item + 3] == [f"   > {RULE}", answered]
+        assert printed[-2:] == [f"   > {fr.printable(RULE)}", answered]
     else:
-        assert lines[item + 1] == ""
+        assert lines[item + 1 : item + 3] == [answered, ""]
         assert not any(line.lstrip().startswith(">") for line in lines)
-        assert "[non-blocking]" in printed[-1]
+        assert "[non-blocking]" in printed[-2]
+        assert printed[-1] == answered
         assert not any(line.lstrip().startswith(">") for line in printed)
     # The hidden last line carries the quote as it is written today.
     run = json.loads(lines[-1].removeprefix("<!-- conventions-run: ").removesuffix(" -->"))
@@ -1255,10 +1283,11 @@ def test_the_readme_says_both_rules_in_both_entries() -> None:
         "commit of the range; `meta.json` carries them as `own`."
     ) in pull_request
     assert "the first message names the commit up to which it holds it" not in pull_request
+    # Step 3 of .github 0.6.0: the fixed test holds the first rule by the lines.
     assert (
-        "The judge's instructions hold both rules, and the script holds neither by itself: it "
-        "does not check that a finding lies on a line that the range changed, and a finding names "
-        "no commit."
+        "The judge's instructions hold both rules. The script holds the first where a finding that "
+        "quotes a sentence names a line, by the fixed test (below), and a finding names no commit, "
+        "so the second is the judge's alone."
     ) in pull_request
     assert (
         "a finding of a range blocks only where the range itself breaks the rule, in a line that "
@@ -1272,9 +1301,11 @@ def test_the_readme_says_both_rules_in_both_entries() -> None:
         "alike" in ranged
     )
     assert "only a dispatch on another branch judges commits that the default branch" in ranged
-    assert "The judge's instructions hold both rules, and the script holds neither by itself." in (
-        ranged
-    )
+    assert (
+        "The judge's instructions hold both rules. The script holds the first where a finding that "
+        "quotes a sentence names a line, by the fixed test (above), and the second is the judge's "
+        "alone."
+    ) in ranged
 
 
 REASON_DESCRIPTION = (

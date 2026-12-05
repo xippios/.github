@@ -68,9 +68,12 @@ LABELS = ["sdk-usda-psd: docs/conventions.md", "sdk-core: docs/conventions.md"]
 # branch holds part of the range, HELD_MESSAGE, HELD_MANY_MESSAGE and HELD_ALL_MESSAGE; the
 # first messages themselves stay word for word. It changed the tools too: the description of
 # `reason` says the case of item 5. Step 2 of .github 0.6.0 changed the instructions again: item
-# 5 states when a finding of the run before that blocked stops blocking (.github#105).
+# 5 states when a finding of the run before that blocked stops blocking (.github#105). Step 3
+# of .github 0.6.0 changed the instructions and the tools again: item 2 asks each finding that
+# quotes a sentence for the three answers of the fixed test, which set whether it blocks, item 6
+# asks for them in `quote_test`, and the tools carry that field (.github#192).
 PULL_REQUEST_TEXTS = {
-    "INSTRUCTIONS": "a2ae7ba07da06626f2e3324bdff054b6b20df505ba2349edecdf5a4fdaae1d00",
+    "INSTRUCTIONS": "46541bab206a5a11220cb24eb5c485b3e31897a1efdbde77308c19ed62bc3712",
     "FIRST_MESSAGE": "638c83c4687ee9d60c56f5c9895836dd0b4cd3141ee8f18194b01caaa5d193ca",
     "RELEASE_MESSAGE": "c8891680e57375b08676e8d571571bb18e6c8eb2d3651bf286246a241e996d27",
     "UNTAGGED_MESSAGE": "445e8c847bc8b9a748f643fd36aa5b306330b8b2a7332fa5640ef754e757c6ed",
@@ -80,30 +83,34 @@ PULL_REQUEST_TEXTS = {
     "HELD_ALL_MESSAGE": "dffd314af86d6b755ae993d2e35ed230cae2a4dc1f5b3ef04d9b5a617ea14bb7",
     "REPROMPT": "3a3b08dc41ef68f0d74ef1c73c44812b8f9bd8279a2023b213f09c215074cfcd",
 }
-TOOLS_DIGEST = "7bcbd737d271f7d2128ab048028fb14bde8417e2ce4a6772dc93adbcd816000c"
+TOOLS_DIGEST = "587e224efe863496a523ebf6152aceb644265e3b45c078ee4effd18aaf49644d"
 # The texts of the review of a range as step 3.1 left them, which a range that builds on no judged
 # commit keeps word for word (step 4 of .github 0.5.0), and the tools of a range. Step 6 of
 # .github 0.5.0 changed the instructions, whose item 2 says that a finding blocks only with its
 # quote and whose item 5 asks for it, and the tools, whose finding has the field `quote`. Step
 # 6.3 changed the instructions again, whose item 2 says the two rules and what the range leaves
 # out, though not what the repository lacked before it, in a range's words, and the tools, whose
-# description of `reason` says the carried case.
+# description of `reason` says the carried case. Step 3 of .github 0.6.0 changed the
+# instructions, whose item 2 asks for the fixed test in a range's words and whose item 5 asks
+# for it in `quote_test`, and the tools, which carry that field (.github#192).
 RANGE_TEXTS = {
-    "RANGE_INSTRUCTIONS": "2a657bcae63b1e6c2868ad935cc9473f911a737f795ce1b870914f66b05ef9c6",
+    "RANGE_INSTRUCTIONS": "975acb0412db0afb6ec430820256d306a6ec3b41925d7535c057114ace6037e6",
     "RANGE_MESSAGE": "6d4ed76c302fbd06cf9ce9a7f481bf88e30ac5996fdf5d295c5d3c9a66192b4a",
     "UNTAGGED_RANGE_MESSAGE": "c2d9cf7dd74463aadd9c0806d2cf09330adbc2d903db9f7cf82bb3cc2fc99d72",
     "PARENTLESS_RANGE_MESSAGE": "fa4b2a35f41381f4357352eb3ccfe0db7340b068cd87ce4fff50ec138d24297a",
 }
-RANGE_TOOLS_DIGEST = "e65caa81cf33b51b0f7147ea74670ec6500d93cfc86a73aa3ce5382ad0e615ad"
+RANGE_TOOLS_DIGEST = "073a45cdcc05820a9d230a91753537d5280dbe1716caf87f0c66b3d9844db920"
 # The texts of a run that builds on a judged commit (step 4 of .github 0.5.0), as fix round 1 of
 # #142 settled them: BUILT_INSTRUCTIONS, BUILT_EARLIER_MESSAGE and RANGE_BUILT_INSTRUCTIONS changed.
 # Step 2 of .github 0.6.0 changed RANGE_BUILT_INSTRUCTIONS again: it states when a finding of the
-# run built on that blocked stops blocking (.github#105).
+# run built on that blocked stops blocking (.github#105). Step 3 of .github 0.6.0 changed
+# BUILT_INSTRUCTIONS and RANGE_BUILT_INSTRUCTIONS again: they say which lines answer the second
+# question of the fixed test, and the range's that a carrier keeps the judge's answer.
 BUILT_TEXTS = {
-    "BUILT_INSTRUCTIONS": "de0280fe73e0172df9dd32c9890253dfa9de9df6bb60eff193b4125d944e5ac4",
+    "BUILT_INSTRUCTIONS": "f9d178d6534c6737137ef5311ec5180c438e0846f194d1d3b3492705c3a529cd",
     "BUILT_MESSAGE": "ea3abc826cc8d96ad90eb3ea4f9aa4613226361027aee1e628dac4773729def7",
     "BUILT_EARLIER_MESSAGE": "f07b3e555cd84192376acc02788f258dee319756f4c984cf635c2db84b1845ba",
-    "RANGE_BUILT_INSTRUCTIONS": "ec54b1eae2543f986b214dbfaaaca445aab1c9a60301c0f7efd4b8ef42b65c2e",
+    "RANGE_BUILT_INSTRUCTIONS": "bc7da4a46b7c1c22b3e6c389be7b3f4f66741721695dc1aeeb9cb31e93da6d06",
     "RANGE_BUILT_MESSAGE": "3879bea11166716899a4dffb117e41f75c4fdc0b5fd806fbbe415a92cab0fa15",
     "RANGE_BUILT_EARLIER_MESSAGE": (
         "dfde0c07347fbd1358cc3d9cc8d8b821b023366a1ee3e591f127b4166dece32c"
@@ -615,10 +622,13 @@ def finding(
     file="src/pkg/new.py", line=1, blocking=False, text="A finding.", document="", quote=None
 ):
     """A finding as the judge gives it; with ``quote``, the sentence it quotes (step 6 of
-    .github 0.5.0), which a blocking finding needs."""
+    .github 0.5.0), which a blocking finding needs, and the fixed test that sets whether it blocks
+    (step 3 of .github 0.6.0), answered as its ``blocking`` reads."""
     item = {"document": document, "file": file, "line": line, "blocking": blocking, "text": text}
     if quote is not None:
         item["quote"] = quote
+    if quote is not None and quote.strip():
+        item["quote_test"] = {"whole": True, "written": True, "named": blocking}
     return item
 
 
@@ -1051,9 +1061,15 @@ def test_a_dry_run_of_a_commit_judges_its_range_and_posts_nothing(
     assert f"release tag v0.1.0 ({first})" in first_message
     assert client.messages.requests[0]["tools"] == fr.RANGE_TOOLS
     lines = capsys.readouterr().out.splitlines()
-    assert lines[-3].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
-    assert lines[-2] == f"the range [blocking] {LABELS[1]}: A finding."
-    assert lines[-1] == "   > # conventions of sdk-core"
+    assert lines[-4].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
+    assert lines[-3] == f"the range [blocking] {LABELS[1]}: A finding."
+    assert lines[-2] == "   > # conventions of sdk-core"
+    # The answers of its fixed test, the judge's own where it names no line (step 3 of .github
+    # 0.6.0).
+    assert lines[-1] == (
+        "   Test of the quote: whole with its subject, yes. Written by the judged range, yes. "
+        "Names the case, yes."
+    )
     assert json.loads(out.read_text())["range"]["kind"] == "range"
     # It reads the checks of the line (step 4 of .github 0.5.0) and the other repository's
     # document, and asks nothing of a pull request.

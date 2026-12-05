@@ -70,10 +70,13 @@ def finding(
     quote=None,
 ):
     """A finding as the judge gives it; with ``quote``, the sentence it quotes (step 6 of .github
-    0.5.0), which a blocking finding needs."""
+    0.5.0), which a blocking finding needs, and the fixed test that sets whether it blocks (step 3
+    of .github 0.6.0), answered as its ``blocking`` reads."""
     item = {"document": document, "file": file, "line": line, "blocking": blocking, "text": text}
     if quote is not None:
         item["quote"] = quote
+    if quote is not None and quote.strip():
+        item["quote_test"] = {"whole": True, "written": True, "named": blocking}
     return item
 
 
@@ -567,13 +570,15 @@ def test_a_finding_without_its_document_is_answered_as_an_error(
     answer = client.messages.requests[1]["messages"][-1]["content"][0]
     assert answer["is_error"] is True
     assert (
-        "each finding must have document, file, line, blocking, text and quote, and no other key"
-        in (answer["content"])
+        "each finding must have document, file, line, blocking, text, quote and quote_test, and no "
+        "other key" in (answer["content"])
     )
     schema = next(tool for tool in fr.TOOLS if tool["name"] == "submit_verdict")["input_schema"]
     item = schema["properties"]["findings"]["items"]
-    assert list(item["properties"]) == ["document", "file", "line", "blocking", "text", "quote"]
-    assert item["required"] == ["document", "file", "line", "blocking", "text", "quote"]
+    # Step 3 of .github 0.6.0 added the fixed test after the quote.
+    keys = ["document", "file", "line", "blocking", "text", "quote", "quote_test"]
+    assert list(item["properties"]) == keys
+    assert item["required"] == keys
 
 
 def test_a_blocking_finding_makes_it_not_ready(workspace: Path, tmp_path: Path, api) -> None:
@@ -3043,14 +3048,19 @@ def test_dry_run_prepares_and_reviews(
     code = fr.main(["dry-run", "--repo", REPO, "--pr", "7", "--out", str(out_file)])
     assert code == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[-4].startswith("conventions: verdict=not ready findings=2 blocking=1 turns=2 ")
+    assert out[-5].startswith("conventions: verdict=not ready findings=2 blocking=1 turns=2 ")
     assert (
-        out[-3]
+        out[-4]
         == "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: Key [redacted] here. "
         "The judged range changed its line."
     )
-    # The sentence it quotes, under it, as the comment shows it (step 6 of .github 0.5.0).
-    assert out[-2] == f"   > {CORE_RULE}"
+    # The sentence it quotes, under it, as the comment shows it (step 6 of .github 0.5.0), and the
+    # answers of its fixed test, the second by the lines (step 3 of .github 0.6.0).
+    assert out[-3] == f"   > {CORE_RULE}"
+    assert out[-2] == (
+        "   Test of the quote: whole with its subject, yes. Written by the judged range, yes, by "
+        "its lines. Names the case, yes."
+    )
     assert out[-1] == "the pull request [non-blocking] A finding."
     answer = client.messages.requests[1]["messages"][-1]["content"][0]["content"]
     assert "+VALUE = 2" in answer
@@ -3886,20 +3896,25 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
         {**before, "state": "open", "finding": 1, "reason": ""}
     ]
     out = capsys.readouterr().out.splitlines()
-    assert out[-5:] == [
-        out[-5],
+    assert out[-6:] == [
+        out[-6],
         (
             # It carries the finding of the run before: no mark (finding 1 of the review of #196).
             "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, still."
         ),
         f"   > {CORE_RULE}",
+        # A carrier keeps the judge's second answer: no lines decide it (step 3 of .github 0.6.0).
+        (
+            "   Test of the quote: whole with its subject, yes. Written by the judged range, yes. "
+            "Names the case, yes."
+        ),
         f"The run before judged {earlier} and gave 1 finding:",
         (
             "1. src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value. "
             "Open: finding 1 above."
         ),
     ]
-    assert out[-5].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
+    assert out[-6].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
 
 
 @pytest.mark.parametrize("content", ['{"verdict": "ready", "findings": []}', "not json", None])

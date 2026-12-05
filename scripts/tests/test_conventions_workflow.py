@@ -1815,7 +1815,7 @@ def test_the_readme_lays_out_the_run_before() -> None:
         "`--earlier <file>` takes the verdict file that an earlier dry run wrote with `--out`"
         in (flat)
     )
-    assert "prints the states and the marks as the comment shows them" in flat
+    assert "prints the states, the marks and the tests as the comment shows them" in flat
 
 
 def test_an_earlier_finding_that_no_longer_blocks_says_so_with_its_reason(tmp_path: Path) -> None:
