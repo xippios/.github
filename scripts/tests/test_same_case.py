@@ -749,6 +749,64 @@ def test_a_range_builds_on_a_comment_of_each_form(
     assert lines_of(ws)["files"] == {"src/pkg/three.py": [[1, 1]]}
 
 
+# The lines that answered `written` on a run that builds on another (fix round 2 of #199).
+AFTER_BUILT = "the lines after the commit built on"
+WHOLE_LINES = "the lines of the whole range, the part judged before included"
+
+
+def test_a_finding_given_on_a_run_built_on_another_and_carried_names_the_lines_that_answered(
+    tmp_path: Path, api
+) -> None:
+    """Finding 1 of the review of #199's fix round 1: the run of a range, a run built on it that
+    gives a new finding on a line that the part before the commit built on wrote, and a run
+    built on that one that carries it. The new finding answers by the lines after the commit
+    built on and does not block, its carrier by those of the whole range and blocks, and each
+    line under a quote names the lines that answered."""
+    path = "tests/test_tasks.py"
+    whole = {path: [[1, 2], [5, 6]]}
+    note = judged(ADAPTER, file=path, line=2, section="tests", test=(True, True, False))
+    given = judged(ADAPTER, file=path, line=1, section="tests", text="A new one.")
+    # The run of the range up to the commit that the next run builds on, which wrote lines 1-2.
+    (tmp_path / "one").mkdir()
+    ws = prepared(tmp_path / "one", {path: [[1, 2]]})
+    api(message([submit(note)]))
+    runs = [review(ws, tmp_path / "one")]
+    # Built on it: the commits after that commit wrote lines 5-6.
+    (tmp_path / "two").mkdir()
+    ws = prepared(tmp_path / "two", {path: [[5, 6]]})
+    built_on(ws, whole)
+    earlier_from(ws, runs[0][1])
+    carried = [{"number": 1, "state": "open", "finding": 1, "reason": ""}]
+    api(message([submit(note, given, earlier=carried)]))
+    runs.append(review(ws, tmp_path / "two"))
+    # Built on that one: no commit after it changed the file.
+    (tmp_path / "three").mkdir()
+    ws = prepared(tmp_path / "three", {})
+    built_on(ws, whole)
+    earlier_from(ws, runs[1][1])
+    both = [{"number": n, "state": "open", "finding": n, "reason": ""} for n in (1, 2)]
+    api(message([submit(note, given, earlier=both)]))
+    runs.append(review(ws, tmp_path / "three"))
+    assert [code for code, _result in runs] == [0, 0, 1]
+    standing = [[item["blocking"] for item in result["findings"]] for _code, result in runs]
+    assert standing == [[False], [False, False], [False, True]]
+    shown = [
+        [line.strip() for line in comment(result) if line.strip().startswith("Test of")]
+        for _code, result in runs
+    ]
+    assert shown == [
+        [TEST.format("yes", "yes, by its lines", "no")],
+        [
+            TEST.format("yes", f"yes, by {WHOLE_LINES}", "no"),
+            TEST.format("yes", f"no, by {AFTER_BUILT}, though the judge answered yes", "yes"),
+        ],
+        [
+            TEST.format("yes", f"yes, by {WHOLE_LINES}", "no"),
+            TEST.format("yes", f"yes, by {WHOLE_LINES}", "yes"),
+        ],
+    ]
+
+
 ONE_TWO_THREE = {
     "src/pkg/one.py": [[1, 1]],
     "src/pkg/two.py": [[1, 1]],
@@ -835,10 +893,17 @@ def test_the_readme_says_the_rule_in_both_entries() -> None:
             "A finding that carries, as open, one of the run before takes no mark (above), but its "
             "`written` answers for the whole judged range of the pull request or the release, the "
             "part that the run before judged included, and the lines of that whole range decide "
-            "it, so the same finding on the same line answers alike on every run that gives or "
-            "carries it."
+            "it."
         ),
         "`lines.json` holds them under `whole_range` where the run builds on an earlier one",
+        "Where both runs build on none, a finding and its carrier on the same line answer alike.",
+        (
+            "Where the run that gives a finding builds on an earlier one and its line was written "
+            "up to the commit it built on, the finding does not block there and blocks once "
+            "carried, so the line under the quote names the lines that answered"
+        ),
+        '"' + TEST.format("yes", f"no, by {AFTER_BUILT}", "yes") + '"',
+        '"' + TEST.format("yes", f"yes, by {WHOLE_LINES}", "yes") + '"',
         '"' + TEST.format("yes", "no, by its lines", "yes") + '"',
         "The hidden last line carries no answers",
     ):
@@ -852,6 +917,7 @@ def test_the_readme_says_the_rule_in_both_entries() -> None:
         "starts to the commit."
     ) in ranged[1].split(" - **", 1)[0]
     assert "stays the judge's" not in readme
+    assert "answers alike on every run that gives or carries it" not in readme
     held = "The script holds the first where a finding that quotes a sentence names a line"
     assert readme.count(held) == 2
     assert "the script holds neither by itself" not in readme

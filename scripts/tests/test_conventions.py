@@ -3911,10 +3911,11 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
         ),
         f"   > {CORE_RULE}",
         # A carrier's second answer is the whole range's lines', from the base to the head, though
-        # it takes no mark (fix round 1 of #199).
+        # it takes no mark (fix round 1 of #199), and the line says so (fix round 2 of #199).
         (
             "   Test of the quote: whole with its subject, yes. Written by the judged range, "
-            "yes, by its lines. Names the case, yes."
+            "yes, by the lines of the whole range, the part judged before included. Names the "
+            "case, yes."
         ),
         f"The run before judged {earlier} and gave 1 finding:",
         (
