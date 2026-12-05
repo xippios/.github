@@ -3924,8 +3924,8 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
         {**before, "state": "open", "finding": 1, "reason": ""}
     ]
     out = capsys.readouterr().out.splitlines()
-    assert out[-6:] == [
-        out[-6],
+    assert out[-8:-2] == [
+        out[-8],
         (
             # It carries the finding of the run before: no mark (finding 1 of the review of #196).
             "src/pkg/mod.py:1 [blocking] sdk-core: docs/conventions.md#tests: A stray value, still."
@@ -3944,7 +3944,16 @@ def test_dry_run_judges_as_the_run_after_an_earlier_dry_runs_verdict_file(
             "Open: finding 1 above."
         ),
     ]
-    assert out[-6].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
+    assert out[-8].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
+    # Then the runs that the comment would keep: the earlier dry run's, which names no run of its
+    # own (step 7 of .github 0.6.0).
+    assert out[-2:] == [
+        "The comment keeps 1 earlier run, oldest first:",
+        (
+            f"1. A run judged https://github.com/{REPO}/commit/{earlier}: not ready, 1 finding, 1 "
+            "blocking; it named no run of its own."
+        ),
+    ]
 
 
 @pytest.mark.parametrize("content", ['{"verdict": "ready", "findings": []}', "not json", None])

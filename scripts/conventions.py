@@ -388,6 +388,44 @@ CHECK_AUTHORS = frozenset({"github-actions", "github-actions[bot]"})
 # The comment's hidden last line, which the Verdict step writes: the head the run judged and its
 # findings, as JSON with `<` and `>` escaped, so no text ends the HTML comment early.
 RUN_LINE = re.compile(r"^<!-- conventions-run: (.*) -->$", re.M)
+# The commit of the run on a range whose findings a run of a pull request gave their states,
+# itself or through its own runs before, which its hidden line records (.github#145): a later run
+# that builds on that commit again hands over the pull request's own run before alone.
+ANSWERED = "answered"
+# The runs that the comment keeps (.github#132): the hidden line names the run that wrote it,
+# by its link, and every earlier run whose comment it replaced, oldest first, each by its head,
+# its link, its verdict, its counts and its findings without their quotes (``ITEMS_KEY``, fix
+# round 1 of #205), with how many older runs it left out. A run kept as its line alone, as the
+# step's first head kept every run, has no findings listed.
+RUN_KEY = "run"
+RUNS_KEY = "runs"
+DROPPED_KEY = "dropped"
+ITEMS_KEY = "items"
+RUN_LINK = re.compile(
+    r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]{1,20}/attempts/"
+    r"[0-9]{1,20}"
+)
+RUN_NUMBER = re.compile(r"[0-9]{1,20}")
+ENTRY_KEYS = ("head", "run", "ready", "findings", "blocking")
+# GitHub takes a comment of at most 65,536 characters: the comment keeps the newest runs within
+# these bytes of UTF-8, which are never fewer than its characters, the oldest first as their
+# line alone and then left out. A run kept as its line alone takes fewer than ENTRY_BYTES.
+COMMENT_BYTES = 60_000
+ENTRY_BYTES = 1_500
+KEPT_HEAD = (
+    "Earlier runs whose comment this one replaces, oldest first, each with its findings; each "
+    "run's job summary holds its whole comment, as this comment's edit history does:"
+)
+# A verdict that the script refuses names the turn and its check in the job log, by kind alone,
+# since the log of a caller is public (.github#167).
+REFUSED_LINE = (
+    "conventions: turn {turn} submit_verdict refused by the check of {check}; the judge is asked "
+    "to call it again"
+)
+FORM_CHECK = "the form"
+STATES_CHECK = "the states of the run before"
+DESCRIPTION_CHECK = "the description alone"
+QUOTE_CHECK = "the quote"
 # The opener's decisions on findings (docs/style/comments.md#decisions).
 DECISIONS_MARKER = re.compile(r"<!-- style: comments/decisions(?: [^>]*)?-->")
 EARLIER_FILE = "earlier.json"
@@ -2065,6 +2103,15 @@ class EarlierRun:
     # What that run judged, where its hidden line records it (fix round 1 of #204); None for a
     # line of the form before, after which an edit's run judges as a push does.
     judged: Judged | None = None
+    # The commit of the run on a range whose findings that run gave their states, itself or
+    # through its own runs before (.github#145); None where its hidden line records none.
+    answered: str | None = None
+    # The link of the run that wrote the comment, the earlier runs that the comment keeps, oldest
+    # first, and how many older ones it left out (.github#132); a line of the form before names
+    # none of them.
+    run: str | None = None
+    history: list[dict[str, object]] = field(default_factory=list)
+    dropped: int = 0
 
 
 def finding_problem(finding: object) -> str | None:
@@ -2147,7 +2194,10 @@ def run_state(body: str) -> EarlierRun | None:
     A comment written before .github#95 has no such line, and a line that does not read as a
     head and its findings counts as none: the review then judges as on a first run. A line that
     says its run judged every commit from the first one (``FROM_FIRST``, step 4 of .github 0.6.0)
-    gives ``from_first``; a line of the form before says nothing of it and reads as before.
+    gives ``from_first``; a line of the form before says nothing of it and reads as before. The
+    commit answered (``ANSWERED``), the run's link and the runs the comment keeps (step 7 of
+    .github 0.6.0) read where the line names them, and a line of the form before, or a list of
+    runs that does not read, gives none of them and reads as before.
     """
     found = RUN_LINE.findall(body)
     if not found:
@@ -2162,13 +2212,129 @@ def run_state(body: str) -> EarlierRun | None:
         return None
     if any(finding_problem(finding) for finding in findings):
         return None
+    answered, link = run.get(ANSWERED), run.get(RUN_KEY)
+    history, dropped = kept_of(run.get(RUNS_KEY), run.get(DROPPED_KEY))
     return EarlierRun(
         head,
         [dict(finding) for finding in findings],
         ready=run_ready(body, findings),
         from_first=run.get(FROM_FIRST) is True,
         judged=judged_of(run.get(RECORD)),
+        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
+        run=link if isinstance(link, str) and RUN_LINK.fullmatch(link) else None,
+        history=history,
+        dropped=dropped,
     )
+
+
+def kept_of(runs: object, dropped: object) -> tuple[list[dict[str, object]], int]:
+    """The runs that a hidden line keeps and how many it left out; none where they do not read.
+
+    Each is the head it judged, its run's link or None, whether it was ready or None, and its
+    counts of findings and of blocking ones (.github#132), and its findings (``ITEMS_KEY``) where
+    the line lists them, as many as it counts (fix round 1 of #205). A list of counts alone, as
+    the step's first head wrote it, reads with none listed.
+    """
+    if not isinstance(runs, list):
+        return [], 0
+    left = dropped if isinstance(dropped, int) and not isinstance(dropped, bool) else 0
+    kept: list[dict[str, object]] = []
+    for entry in runs:
+        if not isinstance(entry, dict):
+            return [], 0
+        head, link, ready = entry.get("head"), entry.get("run"), entry.get("ready")
+        count, blocking = entry.get("findings"), entry.get("blocking")
+        counts = (count, blocking)
+        readable = (
+            isinstance(head, str)
+            and SHA.fullmatch(head) is not None
+            and (link is None or (isinstance(link, str) and RUN_LINK.fullmatch(link) is not None))
+            and (ready is None or isinstance(ready, bool))
+            and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts)
+        )
+        if not readable or blocking > count:
+            return [], 0
+        items = listed_of(entry.get(ITEMS_KEY), count, blocking)
+        if items is False:
+            return [], 0
+        kept.append(
+            {
+                "head": head,
+                "run": link,
+                "ready": ready,
+                "findings": count,
+                "blocking": blocking,
+                **({ITEMS_KEY: items} if items else {}),
+            }
+        )
+    return kept, max(left, 0)
+
+
+def listed_of(items: object, count: int, blocking: int) -> list[dict[str, object]] | bool:
+    """The findings that an entry of the runs kept lists; False where they do not read.
+
+    None or an empty list lists none (``[]``). A list reads where each is a finding, as many as
+    ``count`` and as many blocking as ``blocking`` (fix round 1 of #205).
+    """
+    if items is None or items == []:
+        return []
+    if not isinstance(items, list) or any(finding_problem(item) for item in items):
+        return False
+    blocked = sum(1 for item in items if item["blocking"] is True)
+    if (len(items), blocked) != (count, blocking):
+        return False
+    return [listed(item) for item in items]
+
+
+def listed(finding: Mapping[str, object]) -> dict[str, object]:
+    """``finding`` as the runs kept list it: its five keys, without its quote.
+
+    The findings listed under a run before show none (fix round 1 of #205).
+    """
+    return {key: finding.get(key) for key in FINDING_KEYS}
+
+
+def kept_entry(run: EarlierRun) -> dict[str, object]:
+    """``run`` as an entry of the runs that a comment keeps (.github#132).
+
+    It lists the run's findings (fix round 1 of #205).
+    """
+    blocking = sum(1 for finding in run.findings if finding.get("blocking") is True)
+    items = [listed(finding) for finding in run.findings]
+    return {
+        "head": run.head,
+        "run": run.run,
+        "ready": run.ready,
+        "findings": len(run.findings),
+        "blocking": blocking,
+        **({ITEMS_KEY: items} if items else {}),
+    }
+
+
+def runs_kept(replaced: EarlierRun | None) -> tuple[list[dict[str, object]], int]:
+    """The runs that a comment keeps after the comment of ``replaced``, and how many it left out.
+
+    The runs that comment kept, oldest first, then its own run; none where no comment of the check
+    is replaced (.github#132).
+    """
+    if replaced is None:
+        return [], 0
+    return [*replaced.history, kept_entry(replaced)], replaced.dropped
+
+
+def this_run(repo: str) -> str | None:
+    """The link of the run of the job, from the variables every step of a run has; None outside.
+
+    ``GITHUB_RUN_ID`` and ``GITHUB_RUN_ATTEMPT`` name the run of the caller's workflow and its
+    attempt, whose job summary holds the comment, so no input is added (.github#132).
+    """
+    number = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "") or "1"
+    if not (REPO_NAME.fullmatch(repo) and RUN_NUMBER.fullmatch(number)):
+        return None
+    if not RUN_NUMBER.fullmatch(attempt):
+        return None
+    return f"https://github.com/{repo}/actions/runs/{number}/attempts/{attempt}"
 
 
 def run_ready(body: str, findings: Sequence[Mapping[str, object]]) -> bool | None:
@@ -2436,9 +2602,15 @@ def run_from_verdict(path: Path, repo: str, pr: int) -> EarlierRun:
         )
     ready = data["verdict"] == "ready" and not any(finding["blocking"] for finding in findings)
     # A first release's verdict file names where it judged from, as its comment's hidden line
-    # does (fix round 1 of #200).
+    # does (fix round 1 of #200), and the commit it answered (.github#145).
+    judged = data.get("range") if isinstance(data.get("range"), dict) else {}
+    answered = judged.get(ANSWERED)
     return EarlierRun(
-        head, findings, ready=ready, from_first=judged_whole_package(data.get("range"))
+        head,
+        findings,
+        ready=ready,
+        from_first=judged_whole_package(judged),
+        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
     )
 
 
@@ -2768,6 +2940,8 @@ def prepare(
                 "unread": None,
                 "own": None,
                 RECORD: now.as_dict(),
+                # A description's run keeps the commit that the run before answered (.github#145).
+                **({ANSWERED: run.answered} if run.answered is not None else {}),
             }
             return prepare_edit(case, differs, run, coordinates, workspace, pr_json, summary)
     if release:
@@ -2799,6 +2973,11 @@ def prepare(
         else:
             start = since if tag is not None else _merge_base(workspace, base, head)
             built, unread = find_built(repo, workspace, start, head, own)
+    # The commit of the run on a range whose findings this run gives their states: the one it builds
+    # on, or the one its own run before answered, whose findings it hands over (.github#145).
+    answered = own.answered if own is not None else None
+    if built is not None and built.by == BY_RANGE:
+        answered = built.commit
     # The whole judged range, which the lines of a carried finding speak of (fix round 1 of #199).
     empty = _git(workspace, "hash-object", "-t", "tree", os.devnull).decode().strip()
     whole = (f"{since}...{head}",) if since is not None else (empty, head)
@@ -2880,6 +3059,7 @@ def prepare(
         "unread": unread,
         "own": own_commits(workspace, main, base, since, head),
         RECORD: now.as_dict(),
+        **({ANSWERED: answered} if answered is not None else {}),
     }
     (review / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     for name in sorted(p.name for p in review.iterdir()):
@@ -2897,7 +3077,21 @@ def prepare(
         # verdict, and so do those of the pull request's own run before where it is another
         # run, on this head, off the line or below the commit built on, each finding once.
         runs = [EarlierRun(built.commit, built.findings)] if built.findings else []
-        if own is not None and built.by != BY_PULL:
+        answered_here = own is not None and own.answered == built.commit
+        if answered_here and built.by != BY_PULL and _descends(workspace, own.head, head):
+            # That run gave each finding of the run built on its state already and carried the
+            # open ones in its own words: its findings alone, so each is stated once (.github#145).
+            # Only where the head holds that run's head: after a rebase that rewrote it, a
+            # finding that run gave `fixed` may stand again, so both runs are handed over (fix
+            # round 1 of #205).
+            runs = [own]
+            _notice(
+                f"conventions: {OWN_RUN} built on the same commit, on this head or one below it, "
+                "and gave the findings of that run their states, so its own findings alone are "
+                "handed over (.github#145)",
+                summary,
+            )
+        elif own is not None and built.by != BY_PULL:
             runs.append(own)
         if runs:
             write_earlier(workspace, repo, review, runs_json, head, summary, runs=runs)
@@ -2940,6 +3134,18 @@ def _links_documents(workspace: Path, main: str, repo: str) -> bool:
         return bool(linked_documents(readme.decode("utf-8", errors="replace"), repo))
     except PrepareError:
         return False
+
+
+def _descends(workspace: Path, commit: str, head: str) -> bool:
+    """Whether ``head`` is ``commit`` or descends from it.
+
+    git's ``merge-base --is-ancestor`` decides, and a commit that the checkout does not hold is
+    not below the head.
+    """
+    if commit == head:
+        return True
+    proc = _run(["git", "-C", str(workspace), "merge-base", "--is-ancestor", commit, head])
+    return proc.returncode == 0
 
 
 def _own_run(pr_json: bytes) -> EarlierRun | None:
@@ -4247,6 +4453,9 @@ class Material:
     # What the review judges, which its comment's hidden line records (fix round 1 of #204); None
     # on a range and for a meta.json of the form before.
     judged: Judged | None = None
+    # The commit of the run on a range whose findings the review gives their states, itself or
+    # through the pull request's own runs before, which the hidden line records (.github#145).
+    answered: str | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -4270,6 +4479,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         package, package_unread = meta.get("package"), meta.get("package_unread")
         edit = meta.get(EDIT)
         judged = judged_of(meta.get(RECORD))
+        answered = meta.get(ANSWERED)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
     if edit is not None and not (
@@ -4336,6 +4546,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         package=package,
         package_unread=package_unread,
         judged=judged,
+        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
         edit=None
         if edit is None
         else {
@@ -4951,7 +5162,7 @@ def _loop(
         for call in calls:
             outcome.tool_calls[call.name] = outcome.tool_calls.get(call.name, 0) + 1
             if call.name == "submit_verdict":
-                problem = verdict_problem(call.input)
+                problem, check = verdict_problem(call.input), FORM_CHECK
                 unquoted: dict[int, str] = {}
                 given: Mapping[str, object] = call.input
                 if problem is None:
@@ -4959,8 +5170,10 @@ def _loop(
                     given = tested(call.input, material, sandbox)
                     states = STATES if material.edit is None else DESCRIPTION_STATES
                     problem = earlier_problem(given, material.earlier, states)
+                    check = STATES_CHECK
                 if problem is None and material.edit is not None:
                     problem = description_problem(given, material.earlier)
+                    check = DESCRIPTION_CHECK
                 if problem is None:
                     unquoted = unquoted_findings(given["findings"], material.documents)
                     if unquoted and not asked:
@@ -4972,9 +5185,17 @@ def _loop(
                             material.documents,
                             carriers(given, material.earlier),
                         )
+                        check = QUOTE_CHECK
                 if problem is None:
                     accept(outcome, given, material, unquoted)
                     return
+                # The log names the turn and the check by kind alone: the answer to the judge
+                # may quote a document, and the log of a caller is public (.github#167).
+                print(
+                    REFUSED_LINE.format(turn=outcome.turns, check=check),
+                    file=sys.stderr,
+                    flush=True,
+                )
                 answer, is_error = f"invalid verdict: {problem}; call submit_verdict again", True
             else:
                 answer, is_error = serve(sandbox, call.name, call.input)
@@ -5143,6 +5364,9 @@ def review(
         ),
         **built,
     }
+    # The commit answered, which the comment's hidden line records (.github#145).
+    answered = {ANSWERED: material.answered} if material.answered is not None else {}
+    outcome.range.update(answered)
     if material.edit is not None:
         # The description alone, at the head that the run before judged (step 6 of .github 0.6.0):
         # it built on no commit, and its comment says what the edit changed.
@@ -5151,6 +5375,7 @@ def review(
             "since": None,
             "tag": None,
             EDIT: dict(material.edit),
+            **answered,
         }
     outcome.repo, outcome.pr, outcome.head = material.repo, material.pr, material.head
     outcome.judged = material.judged.as_dict() if material.judged is not None else None
@@ -6004,6 +6229,10 @@ def run_line(
     *,
     from_first: bool = False,
     judged: Judged | None = None,
+    answered: str | None = None,
+    link: str | None = None,
+    kept: Sequence[Mapping[str, object]] = (),
+    dropped: int = 0,
 ) -> str:
     """The comment's hidden last line: this run's head and findings, which ``run_state`` reads.
 
@@ -6012,16 +6241,42 @@ def run_line(
     quote is written as before that step, with its five keys alone. A run that judged every
     commit from the first one says so (``FROM_FIRST``, step 4 of .github 0.6.0); any other run's
     line is written as before that step. A run of a pull request records what it judged
-    (``judged``, fix round 1 of #204), which an edit's run compares with the pull request now.
+    (``judged``, fix round 1 of #204), which an edit's run compares with the pull request now, and
+    the commit it answered (``answered``, .github#145). The run's link and the earlier runs the
+    comment keeps, with how many it left out (.github#132), stand where there are any.
     """
     run: dict[str, object] = {"head": head, "findings": [finding_fields(f) for f in findings]}
     if from_first:
         run[FROM_FIRST] = True
     if judged is not None:
         run[RECORD] = judged.as_dict()
-    text = json.dumps(run, ensure_ascii=True, separators=(",", ":"))
-    text = text.replace("<", "\\u003c").replace(">", "\\u003e")
-    return f"<!-- conventions-run: {text} -->"
+    if answered is not None:
+        run[ANSWERED] = answered
+    if link is not None:
+        run[RUN_KEY] = link
+    if kept or dropped:
+        run[RUNS_KEY] = [hidden_entry(entry) for entry in kept]
+    if dropped:
+        run[DROPPED_KEY] = dropped
+    return f"<!-- conventions-run: {_hidden_json(run)} -->"
+
+
+def hidden_entry(entry: Mapping[str, object]) -> dict[str, object]:
+    """An earlier run as the hidden line keeps it: its head, link, verdict and counts.
+
+    Its findings stand where the comment still lists them (fix round 1 of #205).
+    """
+    kept = {key: entry.get(key) for key in ENTRY_KEYS}
+    items = entry.get(ITEMS_KEY)
+    if isinstance(items, list) and items:
+        kept[ITEMS_KEY] = [listed(item) for item in items if isinstance(item, Mapping)]
+    return kept
+
+
+def _hidden_json(value: object) -> str:
+    """``value`` as the hidden line writes it: ASCII, ``<`` and ``>`` escaped (.github#95)."""
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def no_verdict(result: object) -> str:
@@ -6036,7 +6291,14 @@ def no_verdict(result: object) -> str:
     )
 
 
-def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple[str, bool]:
+def verdict_comment(
+    result: Mapping[str, object],
+    repo: str,
+    head: str,
+    *,
+    run: str | None = None,
+    replaced: EarlierRun | None = None,
+) -> tuple[str, bool]:
     """The check's comment on the verdict file ``result``, redacted, and whether it passes.
 
     It follows docs/style/reviews.md#conventions-check: the lead with the count and the head's
@@ -6059,7 +6321,11 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     A review of the description alone after an edit (``edit`` of its ``range``, step 6 of .github
     0.6.0) says so on ``Judged:`` and how many findings it kept on a line ``Kept:``, and each kept
     finding ends in its words; its hidden line says that the run judged a first release's whole
-    package where the run before did.
+    package where the run before did. A run of a pull request records the commit it answered
+    (.github#145). ``run`` is the link of the run that writes the comment, and ``replaced`` the run
+    of the comment it replaces, whose runs it keeps with that run's own, a line each, oldest first,
+    each with its findings in a collapsed block (fix round 1 of #205), within ``COMMENT_BYTES``:
+    the oldest runs first as their line alone, and then left out and counted (.github#132).
     """
     commit = f"https://github.com/{repo}/commit/{head}"
     findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
@@ -6217,8 +6483,136 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     )
     from_first = whole == "the pull request" and whole_package
     record = judged_of(result.get(RECORD)) if whole == "the pull request" else None
-    lines += ["", run_line(head, findings, from_first=from_first, judged=record)]
-    return redact("\n".join(lines) + "\n"), ready
+    answered = judged.get(ANSWERED) if whole == "the pull request" else None
+    answered = answered if isinstance(answered, str) and SHA.fullmatch(answered) else None
+    # The earlier runs, the newest within the bytes that GitHub takes (.github#132).
+    kept, dropped = runs_kept(replaced)
+    kept = [dict(entry) for entry in kept]
+    while True:
+        hidden = run_line(
+            head,
+            findings,
+            from_first=from_first,
+            judged=record,
+            answered=answered,
+            link=run,
+            kept=kept,
+            dropped=dropped,
+        )
+        text = [*lines, *kept_lines(kept, dropped, repo, whole), "", hidden]
+        body = redact("\n".join(text) + "\n")
+        excess = len(body.encode("utf-8")) - COMMENT_BYTES
+        if not kept or excess <= 0:
+            return body, ready
+        listing = [n for n, entry in enumerate(kept) if entry.get(ITEMS_KEY)]
+        if listing:
+            # The oldest runs first stand as their line alone, as many as the excess needs
+            # (fix round 1 of #205).
+            for number in listing:
+                excess -= items_bytes(kept[number], number + 1, repo, whole)
+                kept[number] = {key: kept[number].get(key) for key in ENTRY_KEYS}
+                if excess <= 0:
+                    break
+            continue
+        # Each kept as its line alone takes fewer than ENTRY_BYTES in its line and the hidden
+        # line, so this many leave no more out than the limit needs.
+        left = min(len(kept), max(1, excess // ENTRY_BYTES))
+        kept, dropped = kept[left:], dropped + left
+
+
+def items_bytes(entry: Mapping[str, object], number: int, repo: str, whole: str) -> int:
+    """The bytes that the findings of ``entry`` take in its block and in the hidden line.
+
+    That is what keeping it as its line alone saves, near enough (fix round 1 of #205).
+    """
+    block = "\n".join(kept_block(entry, number, repo, whole)[1:])
+    items = entry.get(ITEMS_KEY)
+    return len(block.encode("utf-8")) + len(_hidden_json(items).encode("utf-8")) + 2
+
+
+def kept_item(entry: Mapping[str, object], repo: str) -> str:
+    """One earlier run that the comment keeps, on one line (.github#132).
+
+    The commit it judged, its verdict and its counts, and the link of its run, whose job summary
+    holds its whole comment.
+    """
+    at = f"https://github.com/{repo}/commit/{entry.get('head')}"
+    ready = entry.get("ready")
+    verdict_words = "ready" if ready is True else "not ready" if ready is False else "unread"
+    count, blocking = entry.get("findings"), entry.get("blocking")
+    counted = count if isinstance(count, int) else 0
+    found = f"{_counted(counted)}, {blocking} blocking" if counted else "no findings"
+    link = entry.get("run")
+    if isinstance(link, str) and RUN_LINK.fullmatch(link):
+        return f"The run {link} judged {at}: {verdict_words}, {found}."
+    # A comment of the form before, or a dry run's verdict file, names no run of its own.
+    return f"A run judged {at}: {verdict_words}, {found}; it named no run of its own."
+
+
+def kept_block(
+    entry: Mapping[str, object], number: int, repo: str, whole: str = "the pull request"
+) -> list[str]:
+    """One earlier run of the list: its line, and under it its findings in a collapsed block.
+
+    Each finding shows its place, its text and whether it blocked, where the comment still lists
+    them (fix round 1 of #205). The findings listed under a run before show no quote.
+    """
+    lines = [f"{number}. {kept_item(entry, repo)}"]
+    items = entry.get(ITEMS_KEY)
+    items = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+    if not items:
+        return lines
+    what = "The finding" if len(items) == 1 else f"The {len(items)} findings"
+    lines += ["", f"<details><summary>{what} of run {number}</summary>", ""]
+    for count, item in enumerate(items, 1):
+        blocks = "yes" if item.get("blocking") is True else "no"
+        lines.append(f"{count}. {_described(item, whole)} Blocks: {blocks}.")
+    return [*lines, "", "</details>"]
+
+
+def kept_lines(
+    kept: Sequence[Mapping[str, object]], dropped: int, repo: str, whole: str = "the pull request"
+) -> list[str]:
+    """The comment's list of the earlier runs it keeps, after the run before; none without.
+
+    A run that the list keeps as its line alone, to stay within GitHub's limit or as the step's
+    first head kept it, is counted on a line (fix round 1 of #205).
+    """
+    if not kept and not dropped:
+        return []
+    lines = ["", KEPT_HEAD, ""]
+    if dropped:
+        verb = "is" if dropped == 1 else "are"
+        lines += [
+            (
+                f"{_counted(dropped, 'earlier run')} before these {verb} left out to keep this "
+                "comment within GitHub's limit; the job summary of the first run listed lists the "
+                "runs before it."
+            ),
+            "",
+        ]
+    alone = sum(1 for entry in kept if entry.get("findings") and not entry.get(ITEMS_KEY))
+    if alone == 1:
+        lines += [
+            (
+                "1 run is listed without its findings, which this comment does not keep; the job "
+                "summary of its run holds them."
+            ),
+            "",
+        ]
+    elif alone:
+        lines += [
+            (
+                f"{alone} runs are listed without their findings, which this comment does not "
+                "keep; the job summary of each run holds them."
+            ),
+            "",
+        ]
+    for number, entry in enumerate(kept, 1):
+        if lines[-1] == "</details>":
+            lines.append("")
+        lines += kept_block(entry, number, repo, whole)
+    return lines
 
 
 def runs_before(
@@ -6257,8 +6651,9 @@ def verdict(summary: str | None) -> int:
     comments could not be read, a new one is posted, so another workflow's comment is never
     overwritten. A failed post leaves its reason, redacted, in the job summary and a warning
     annotation (.github#40). A verdict that stands after an edit (step 6 of .github 0.6.0) posts
-    nothing: the comment of the run before on this head stays, and the job summary says so. It
-    exits 0 on ``ready`` and 1 otherwise.
+    nothing: the comment of the run before on this head stays, and the job summary says so. The
+    comment names this run and keeps the runs of the comment it edits (.github#132), and the job
+    summary holds it whole. It exits 0 on ``ready`` and 1 otherwise.
     """
     pr, repo = os.environ["PR"], os.environ["REPO"]
     head = os.environ["HEAD_SHA"]
@@ -6288,13 +6683,15 @@ def verdict(summary: str | None) -> int:
         _append(summary, line + "\n")
         print(line)
         return 0 if ready else 1
-    body, ready = verdict_comment(result, repo, head)
-    _append(summary, body)
-    print(body)
     last = _gh(repo, "pr", "view", pr, "--json", "comments", "--jq", LAST_COMMENT)
     known = last.returncode == 0
     ours = known and last.stdout.startswith(CHECK_MARKERS)
     none = known and not last.stdout.strip()
+    # The comment it edits keeps its runs, and this run's with them (.github#132).
+    replaced = run_state(last.stdout) if ours else None
+    body, ready = verdict_comment(result, repo, head, run=this_run(repo), replaced=replaced)
+    _append(summary, body)
+    print(body)
     if ours or none:
         edit = ("--edit-last", "--create-if-none")
         posted = _gh(repo, "pr", "comment", pr, *edit, "--body-file", "-", body=body)
@@ -6359,16 +6756,17 @@ def _warn(line: str, summary: str | None) -> None:
     print("::warning::" + line.replace("%", "%25"))
 
 
-def range_comment(repo: str, pr: str, commit: str) -> int | None:
-    """The comment that a run on ``commit`` wrote on the pull request; None where there is none.
+def range_comment(repo: str, pr: str, commit: str) -> tuple[int, EarlierRun] | None:
+    """The comment that a run on ``commit`` wrote on the pull request, and its run; else None.
 
     It is the last comment of the workflow token that opens with the check's marker and whose
     hidden line (``run_state``) names ``commit`` as the head it judged, so the comment of the
     pull request's own review, which names its head, is never taken for it. The comments are
     read page by page; where a page cannot be read, None, so a new comment is posted and none is
-    overwritten unread, as on a pull request.
+    overwritten unread, as on a pull request. Its run is the one whose runs the new comment keeps
+    (.github#132).
     """
-    found = None
+    found: tuple[int, EarlierRun] | None = None
     for page in range(1, MAX_PAGES + 1):
         ok, out = _call(
             ["api", f"repos/{repo}/issues/{pr}/comments?per_page={PAGE_SIZE}&page={page}"]
@@ -6389,7 +6787,7 @@ def range_comment(repo: str, pr: str, commit: str) -> int | None:
                 continue
             run = run_state(body) if body.startswith(CHECK_MARKERS) else None
             if run is not None and run.head == commit and not isinstance(number, bool):
-                found = number
+                found = (number, run)
         if len(data) < PAGE_SIZE:
             return found
     return None
@@ -6407,7 +6805,9 @@ def range_verdict(summary: str | None) -> int:
     another is created. Where the gate names no pull request, and where that pull request is a
     release PR, which carries the comment of its own review, the summary says that it alone
     carries the verdict. A read of the pull request or a post that fails leaves its reason,
-    redacted, in the summary and a warning annotation. It exits 0 on ``ready`` and 1 otherwise.
+    redacted, in the summary and a warning annotation. The comment names this run, and a second
+    run's keeps the runs of the comment it edits (.github#132); the job summary holds it whole. It
+    exits 0 on ``ready`` and 1 otherwise.
     """
     repo, commit, pr = os.environ["REPO"], os.environ["COMMIT"], os.environ.get("PR", "")
     try:
@@ -6420,11 +6820,17 @@ def range_verdict(summary: str | None) -> int:
         _append(summary, text)
         print(text)
         return 1
-    body, ready = verdict_comment(result, repo, commit)
-    code = 0 if ready else 1
-    _append(summary, body)
-    print(body)
+    link = this_run(repo)
+
+    def told(replaced: EarlierRun | None = None) -> tuple[str, int]:
+        """The comment, in the job summary and the log, and the exit code."""
+        body, ready = verdict_comment(result, repo, commit, run=link, replaced=replaced)
+        _append(summary, body)
+        print(body)
+        return body, 0 if ready else 1
+
     if not PR_NUMBER.fullmatch(pr):
+        _body, code = told()
         _alone("no pull request's merge made the commit", summary)
         return code
     ok, out = _call(["pr", "view", pr, "--json", "title,labels", "--repo", repo])
@@ -6434,19 +6840,22 @@ def range_verdict(summary: str | None) -> int:
         labels = [str(label["name"]) for label in facts.get("labels") or []]
     except (ValueError, KeyError, TypeError, AttributeError):
         reason = out if not ok else "an answer of another shape"
+        _body, code = told()
         _warn(
             f"conventions: reading #{pr} failed: {reason}; no comment is posted, and {ALONE}",
             summary,
         )
         return code
     if is_release_label(labels) or is_release_title(title):
+        _body, code = told()
         _alone(f"#{pr} is a release PR, which carries the comment of its own review", summary)
         return code
-    number = range_comment(repo, pr, commit)
-    if number is None:
+    found = range_comment(repo, pr, commit)
+    body, code = told(found[1] if found is not None else None)
+    if found is None:
         endpoint, method = f"repos/{repo}/issues/{pr}/comments", "POST"
     else:
-        endpoint, method = f"repos/{repo}/issues/comments/{number}", "PATCH"
+        endpoint, method = f"repos/{repo}/issues/comments/{found[0]}", "PATCH"
     ok, out = _call(
         ["api", "--method", method, endpoint, "--input", "-"], json.dumps({"body": body})
     )
@@ -6518,6 +6927,13 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
         edit=edit,
         merged=merged,
     )
+    if args.command == "dry-run":
+        # The run of the comment that the Verdict step would edit, whose runs it keeps
+        # (.github#132): --earlier's, or the check's last comment on an open pull request.
+        args.replaced = earlier
+        pr_json = workspace / REVIEW_DIR / "pr.json"
+        if earlier is None and not merged and pr_json.is_file():
+            args.replaced = _own_run(pr_json.read_bytes())
     return workspace, count
 
 
@@ -6576,6 +6992,7 @@ def _report(
     *,
     findings: bool = False,
     whole: str = "the pull request",
+    replaced: EarlierRun | None = None,
 ) -> None:
     line = outcome.summary_line()
     print(line, flush=True)
@@ -6596,20 +7013,25 @@ def _report(
         if test:
             print(f"   {test}")
     earlier = outcome.redacted_earlier()
-    if earlier is None:
-        return
-    before = earlier["findings"]
-    head = printable(str(earlier.get("head") or ""))
-    if not before:
-        print(f"The run before judged {head} and gave no findings.")
-        return
+    before = earlier["findings"] if earlier is not None else []
+    head = str((earlier or {}).get("head") or "")
+    if earlier is not None and not before:
+        print(f"The run before judged {printable(head)} and gave no findings.")
     number = 0
-    for at, items in runs_before(before, str(earlier.get("head") or "")):
+    for at, items in runs_before(before, head):
         noun = "finding" if len(items) == 1 else "findings"
         print(f"The run before judged {printable(at)} and gave {len(items)} {noun}:")
         for finding in items:
             number += 1
             print(f"{number}. {_listed(finding)} {one_line(became(finding), 2000)}")
+    # Then the runs that the comment would keep, from the comment it would edit (.github#132).
+    kept, dropped = runs_kept(replaced)
+    if outcome.verdict is None or not (kept or dropped):
+        return
+    left = f", and {dropped} before them left out" if dropped else ""
+    print(f"The comment keeps {_counted(len(kept), 'earlier run')}, oldest first{left}:")
+    for number, entry in enumerate(kept, 1):
+        print(f"{number}. {printable(kept_item(entry, outcome.repo or 'owner/name'))}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -6794,7 +7216,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         _write_out(args.out, outcome)
         whole = "the pull request" if args.commit is None else "the range"
-        _report(outcome, summary, findings=True, whole=whole)
+        replaced = getattr(args, "replaced", None)
+        _report(outcome, summary, findings=True, whole=whole, replaced=replaced)
         return outcome.exit_code
     except PrepareError as exc:
         _notice(f"conventions: {one_line(str(exc))}", summary)
