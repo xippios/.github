@@ -1677,17 +1677,18 @@ BEFORE = "e" * 40
 
 
 def test_the_comment_tells_what_became_of_each_finding_of_the_run_before(tmp_path: Path) -> None:
-    """Each new finding says whether its file changed since the head judged before; the
-    findings of the run before follow, each fixed, decided by the opener or open."""
+    """Each new finding carries its mark, what the judged range changed of its file and its
+    line (step 2 of .github 0.6.0); the findings of the run before follow, each fixed, decided by
+    the opener or open."""
     new = [
         {
             **finding(
                 "sdk-core: docs/conventions.md#tests", "The test commit is missing.", blocking=True
             ),
-            "since": "unchanged",
+            "mark": "line unchanged",
         },
-        {**finding("", "A stray print.", file="src/pkg/cli.py", line=7), "since": "changed"},
-        {**finding("", "Another.", file="src/pkg/x.py", line=None), "since": "not compared"},
+        {**finding("", "A stray print.", file="src/pkg/cli.py", line=7), "mark": "line changed"},
+        {**finding("", "Another.", file="src/pkg/x.py", line=None), "mark": "not compared"},
         finding("", "The body has no proof.", file="", line=None),
     ]
     earlier = {
@@ -1729,11 +1730,10 @@ def test_the_comment_tells_what_became_of_each_finding_of_the_run_before(tmp_pat
         f"{MARKER}\n**Blocked.** 4 findings, 1 blocking, at {COMMIT}.\n\n"
         "Judged: the pull request's own diff, against 2 documents of `README.md` on `main`.\n\n"
         "1. **sdk-core: docs/conventions.md#tests** The test commit is missing. "
-        "`src/pkg/mod.py:2`. Blocks: yes. Its file is unchanged since the head judged before.\n"
-        "2. **`src/pkg/cli.py:7`** A stray print. Blocks: no. Its file changed since the head "
-        "judged before.\n"
-        "3. **`src/pkg/x.py`** Another. Blocks: no. Its file was not compared: the head judged "
-        "before could not be read.\n"
+        "`src/pkg/mod.py:2`. Blocks: yes. The judged range changed its file but not its line.\n"
+        "2. **`src/pkg/cli.py:7`** A stray print. Blocks: no. The judged range changed its line.\n"
+        "3. **`src/pkg/x.py`** Another. Blocks: no. Its file was not compared: the tree of the "
+        "head could not be read.\n"
         "4. **the pull request** The body has no proof. Blocks: no.\n\n"
         f"The run before judged https://github.com/{REPO}/commit/{BEFORE} and gave 4 findings:\n\n"
         "1. **sdk-core: docs/conventions.md#names** A name departs. `src/pkg/mod.py:2`. Fixed.\n"
@@ -1751,15 +1751,17 @@ def test_the_comment_tells_what_became_of_each_finding_of_the_run_before(tmp_pat
 
 
 def test_a_run_before_without_findings_is_named_by_its_head(tmp_path: Path) -> None:
-    new = [{**finding("", "A stray print.", file="src/pkg/cli.py", line=7), "since": "unchanged"}]
+    new = [
+        {**finding("", "A stray print.", file="src/pkg/cli.py", line=7), "mark": "file unchanged"}
+    ]
     earlier = {"head": BEFORE, "findings": []}
     _code, _summary, _calls, comment = verdict_step(
         tmp_path, {**result("ready", new), "earlier": earlier}
     )
     assert comment is not None
     assert comment.endswith(
-        "1. **`src/pkg/cli.py:7`** A stray print. Blocks: no. Its file is unchanged since the "
-        "head judged before.\n\n"
+        "1. **`src/pkg/cli.py:7`** A stray print. Blocks: no. The judged range left its file "
+        "as it was.\n\n"
         f"The run before judged https://github.com/{REPO}/commit/{BEFORE} and gave no findings."
         f"\n\n{block(new)}\n"
     )

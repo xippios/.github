@@ -324,13 +324,15 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     so the judged party does not switch a required check off by a comment. A finding that
     blocked stops blocking only as fixed or with the judge's reason: carried by a finding
     that does not block, it needs one too, and the comment says that it blocked before and
-    why it no longer does. The comment lists
-    them under the new findings and says of each new finding whether its file changed since
-    the head judged before; where GitHub no longer serves that head whole, it says the file
-    was not compared, since that head could not be read, and never guesses. Only a file the
-    comparison covers is marked, a changed one or a file the head's tree holds; a finding
-    that names no file, or a path of neither tree such as the review's own material under
-    `.review/`, carries no mark, and `earlier.json` says nothing of its change. A first run,
+    why it no longer does. The judge's instructions state that rule, so the judge meets it
+    before the script refuses an answer (https://github.com/xippios/.github/issues/105). The
+    comment lists them under the new findings, each new finding with its mark (below).
+    `earlier.json` says of a finding of the run before whether its file changed since the head
+    judged before; where GitHub no longer serves that head whole, it says nothing of it, since
+    that head could not be read, and never guesses. Only a file the comparison covers is so
+    told, a changed one or a file the head's tree holds; of a finding that names no file, or a
+    path of neither tree such as the review's own material under `.review/`, `earlier.json`
+    says nothing of its change. A first run,
     and one that finds no comment of the check, or one written before this or whose hidden
     line does not read, judges as a first run and lists nothing; the job summary names the
     run before, or says that no run before was found, or that its comment does not read, and
@@ -426,9 +428,30 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     where its file has that line at the head, counted as `read_file` counts lines; where it
     has not, as in a file the head lacks or one the tools refuse, the finding keeps its file
     and names no line.
+  - **The mark** (https://github.com/xippios/.github/issues/106): each finding of a run is
+    marked by the lines that the judged range changed, not by its file, since a run judges a
+    range of commits and knows its lines: those that `.review/diff.patch` adds or changes, as
+    the judge reads them, so a run that builds on an earlier one marks by the commits after the
+    commit it built on. `prepare` reads them from `diff.patch`, file by file, into
+    `.review/lines.json`, with the files of the head's tree, and writes `diff.patch` with `a/`
+    and `b/` before its paths and no color whatever the checkout's configuration. A finding on
+    a line that the range added or changed reads "The judged range changed its line."; on
+    another line of a file that the range changed, "The judged range changed its file but not
+    its line."; in such a file and on no line, "The judged range changed its file."; in a file
+    of the head that the range left, "The judged range left its file as it was.". Where the
+    checkout does not give the head's tree, a finding in a file that the range did not change
+    reads "Its file was not compared: the tree of the head could not be read.", and the job
+    summary names that head. A finding that names no file, or a path of neither the range nor
+    the head's tree, such as the review's own material, carries no mark. A finding that
+    carries, as open, one of the run before is no new finding and carries no mark: it blocks by
+    the range that the run before judged, which the lines of a run that builds on that run do
+    not hold, and the list of the run before names it. These are the lines
+    that the rule of what the range itself breaks speaks of (above), and the script marks them
+    without holding that rule. The hidden last line carries no mark, so a run reads a comment
+    written before the mark by lines as it reads one written after it, and builds on it alike.
   - **What the model may do**: nothing but read. Before it starts, `conventions.py
     prepare` empties `.review/`, so nothing the pull request carries there survives, and writes
-    its material there: `diff.patch` and `log.txt` of the range,
+    its material there: `diff.patch` and `log.txt` of the range, `lines.json` (the mark, above),
     `pr.json` (title, body, author, comments, files), `checks.json` (the head's checks, `ci`
     among them), `meta.json` (the coordinates and the range), the documents under
     `documents/`, listed in `documents.json`, and after a run before, `earlier.json` and
@@ -590,7 +613,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     commit, to one comment on the pull request whose merge made the commit, the gate's `pr`. A
     second run on the same commit rewrites that comment, which it finds by its hidden line, and
     the comment of the pull request's own review, which names its head, is never rewritten. A
-    finding that names no file concerns the range. Where the gate names no pull request, as on
+    finding that names no file concerns the range. Each finding carries the mark of a pull
+    request's (above), by the lines that the range changed, and where the commit's tree could
+    not be read it says "the tree of the commit". Where the gate names no pull request, as on
     a dispatch on a commit that no merge made, the job summary alone carries the verdict, and so
     where that pull request is a release pull request, which only a dispatch can bring, since
     it carries the comment of its own review. A read or a post that fails leaves its reason in

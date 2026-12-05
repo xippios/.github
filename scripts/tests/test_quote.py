@@ -626,7 +626,7 @@ def test_a_placed_finding_still_blocks_on_a_pull_request_whose_decision_places_i
         "shows that no written rule is broken; call submit_verdict again"
     )
     assert result["verdict"] == "not ready"
-    assert result["findings"] == [{**finding(), "since": "unchanged"}]
+    assert result["findings"] == [finding()]
     before = result["earlier"]["findings"][0]
     assert (before["state"], before["finding"], before["reason"]) == ("open", 1, STANDS)
     assert fr.became(before) == (
@@ -935,7 +935,7 @@ def test_a_carrier_of_a_finding_that_blocked_keeps_blocking_without_its_quote(
     )
     assert result["verdict"] == "not ready"
     why = "not found" if quote else "missing"
-    assert result["findings"] == [{**carrier, "unquoted": why, "since": "unchanged"}]
+    assert result["findings"] == [{**carrier, "unquoted": why}]
     assert result["summary"].startswith("conventions: verdict=not ready findings=1 blocking=1 ")
     before = result["earlier"]["findings"][0]
     assert "unblocked" not in before
@@ -951,7 +951,7 @@ def test_a_carrier_of_a_finding_that_blocked_keeps_blocking_without_its_quote(
     assert lines[1].startswith("**Blocked.** 1 finding, 1 blocking, at ")
     item = lines.index(
         "1. **sdk-usda-psd: docs/conventions.md#tests** The change has no test, still. "
-        "`src/pkg/mod.py:1`. Blocks: yes. Its file is unchanged since the head judged before."
+        "`src/pkg/mod.py:1`. Blocks: yes."
     )
     assert lines[item + 1] == f"   {line}"
     # No text the document does not hold shows as a quote.
