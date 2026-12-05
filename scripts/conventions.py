@@ -394,10 +394,13 @@ RUN_LINE = re.compile(r"^<!-- conventions-run: (.*) -->$", re.M)
 ANSWERED = "answered"
 # The runs that the comment keeps (.github#132): the hidden line names the run that wrote it,
 # by its link, and every earlier run whose comment it replaced, oldest first, each by its head,
-# its link, its verdict and its counts, with how many older runs it left out.
+# its link, its verdict, its counts and its findings without their quotes (``ITEMS_KEY``, fix
+# round 1 of #205), with how many older runs it left out. A run kept as its line alone, as the
+# step's first head kept every run, has no findings listed.
 RUN_KEY = "run"
 RUNS_KEY = "runs"
 DROPPED_KEY = "dropped"
+ITEMS_KEY = "items"
 RUN_LINK = re.compile(
     r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]{1,20}/attempts/"
     r"[0-9]{1,20}"
@@ -405,12 +408,13 @@ RUN_LINK = re.compile(
 RUN_NUMBER = re.compile(r"[0-9]{1,20}")
 ENTRY_KEYS = ("head", "run", "ready", "findings", "blocking")
 # GitHub takes a comment of at most 65,536 characters: the comment keeps the newest runs within
-# these bytes of UTF-8, which are never fewer than its characters, and leaves the oldest out.
+# these bytes of UTF-8, which are never fewer than its characters, the oldest first as their
+# line alone and then left out. A run kept as its line alone takes fewer than ENTRY_BYTES.
 COMMENT_BYTES = 60_000
 ENTRY_BYTES = 1_500
 KEPT_HEAD = (
-    "Earlier runs whose comment this one replaces, oldest first; each run's job summary holds "
-    "its whole comment, as this comment's edit history does:"
+    "Earlier runs whose comment this one replaces, oldest first, each with its findings; each "
+    "run's job summary holds its whole comment, as this comment's edit history does:"
 )
 # A verdict that the script refuses names the turn and its check in the job log, by kind alone,
 # since the log of a caller is public (.github#167).
@@ -2227,7 +2231,9 @@ def kept_of(runs: object, dropped: object) -> tuple[list[dict[str, object]], int
     """The runs that a hidden line keeps and how many it left out; none where they do not read.
 
     Each is the head it judged, its run's link or None, whether it was ready or None, and its
-    counts of findings and of blocking ones (.github#132).
+    counts of findings and of blocking ones (.github#132), and its findings (``ITEMS_KEY``) where
+    the line lists them, as many as it counts (fix round 1 of #205). A list of counts alone, as
+    the step's first head wrote it, reads with none listed.
     """
     if not isinstance(runs, list):
         return [], 0
@@ -2248,21 +2254,60 @@ def kept_of(runs: object, dropped: object) -> tuple[list[dict[str, object]], int
         )
         if not readable or blocking > count:
             return [], 0
+        items = listed_of(entry.get(ITEMS_KEY), count, blocking)
+        if items is False:
+            return [], 0
         kept.append(
-            {"head": head, "run": link, "ready": ready, "findings": count, "blocking": blocking}
+            {
+                "head": head,
+                "run": link,
+                "ready": ready,
+                "findings": count,
+                "blocking": blocking,
+                **({ITEMS_KEY: items} if items else {}),
+            }
         )
     return kept, max(left, 0)
 
 
+def listed_of(items: object, count: int, blocking: int) -> list[dict[str, object]] | bool:
+    """The findings that an entry of the runs kept lists; False where they do not read.
+
+    None or an empty list lists none (``[]``). A list reads where each is a finding, as many as
+    ``count`` and as many blocking as ``blocking`` (fix round 1 of #205).
+    """
+    if items is None or items == []:
+        return []
+    if not isinstance(items, list) or any(finding_problem(item) for item in items):
+        return False
+    blocked = sum(1 for item in items if item["blocking"] is True)
+    if (len(items), blocked) != (count, blocking):
+        return False
+    return [listed(item) for item in items]
+
+
+def listed(finding: Mapping[str, object]) -> dict[str, object]:
+    """``finding`` as the runs kept list it: its five keys, without its quote.
+
+    The findings listed under a run before show none (fix round 1 of #205).
+    """
+    return {key: finding.get(key) for key in FINDING_KEYS}
+
+
 def kept_entry(run: EarlierRun) -> dict[str, object]:
-    """``run`` as an entry of the runs that a comment keeps (.github#132)."""
+    """``run`` as an entry of the runs that a comment keeps (.github#132).
+
+    It lists the run's findings (fix round 1 of #205).
+    """
     blocking = sum(1 for finding in run.findings if finding.get("blocking") is True)
+    items = [listed(finding) for finding in run.findings]
     return {
         "head": run.head,
         "run": run.run,
         "ready": run.ready,
         "findings": len(run.findings),
         "blocking": blocking,
+        **({ITEMS_KEY: items} if items else {}),
     }
 
 
@@ -3032,13 +3077,18 @@ def prepare(
         # verdict, and so do those of the pull request's own run before where it is another
         # run, on this head, off the line or below the commit built on, each finding once.
         runs = [EarlierRun(built.commit, built.findings)] if built.findings else []
-        if own is not None and built.by != BY_PULL and own.answered == built.commit:
+        answered_here = own is not None and own.answered == built.commit
+        if answered_here and built.by != BY_PULL and _descends(workspace, own.head, head):
             # That run gave each finding of the run built on its state already and carried the
             # open ones in its own words: its findings alone, so each is stated once (.github#145).
+            # Only where the head holds that run's head: after a rebase that rewrote it, a
+            # finding that run gave `fixed` may stand again, so both runs are handed over (fix
+            # round 1 of #205).
             runs = [own]
             _notice(
-                f"conventions: {OWN_RUN} built on the same commit and gave the findings of that "
-                "run their states, so its own findings alone are handed over (.github#145)",
+                f"conventions: {OWN_RUN} built on the same commit, on this head or one below it, "
+                "and gave the findings of that run their states, so its own findings alone are "
+                "handed over (.github#145)",
                 summary,
             )
         elif own is not None and built.by != BY_PULL:
@@ -3084,6 +3134,18 @@ def _links_documents(workspace: Path, main: str, repo: str) -> bool:
         return bool(linked_documents(readme.decode("utf-8", errors="replace"), repo))
     except PrepareError:
         return False
+
+
+def _descends(workspace: Path, commit: str, head: str) -> bool:
+    """Whether ``head`` is ``commit`` or descends from it.
+
+    git's ``merge-base --is-ancestor`` decides, and a commit that the checkout does not hold is
+    not below the head.
+    """
+    if commit == head:
+        return True
+    proc = _run(["git", "-C", str(workspace), "merge-base", "--is-ancestor", commit, head])
+    return proc.returncode == 0
 
 
 def _own_run(pr_json: bytes) -> EarlierRun | None:
@@ -6193,12 +6255,28 @@ def run_line(
     if link is not None:
         run[RUN_KEY] = link
     if kept or dropped:
-        run[RUNS_KEY] = [{key: entry.get(key) for key in ENTRY_KEYS} for entry in kept]
+        run[RUNS_KEY] = [hidden_entry(entry) for entry in kept]
     if dropped:
         run[DROPPED_KEY] = dropped
-    text = json.dumps(run, ensure_ascii=True, separators=(",", ":"))
-    text = text.replace("<", "\\u003c").replace(">", "\\u003e")
-    return f"<!-- conventions-run: {text} -->"
+    return f"<!-- conventions-run: {_hidden_json(run)} -->"
+
+
+def hidden_entry(entry: Mapping[str, object]) -> dict[str, object]:
+    """An earlier run as the hidden line keeps it: its head, link, verdict and counts.
+
+    Its findings stand where the comment still lists them (fix round 1 of #205).
+    """
+    kept = {key: entry.get(key) for key in ENTRY_KEYS}
+    items = entry.get(ITEMS_KEY)
+    if isinstance(items, list) and items:
+        kept[ITEMS_KEY] = [listed(item) for item in items if isinstance(item, Mapping)]
+    return kept
+
+
+def _hidden_json(value: object) -> str:
+    """``value`` as the hidden line writes it: ASCII, ``<`` and ``>`` escaped (.github#95)."""
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def no_verdict(result: object) -> str:
@@ -6246,7 +6324,8 @@ def verdict_comment(
     package where the run before did. A run of a pull request records the commit it answered
     (.github#145). ``run`` is the link of the run that writes the comment, and ``replaced`` the run
     of the comment it replaces, whose runs it keeps with that run's own, a line each, oldest first,
-    the newest within ``COMMENT_BYTES`` and the older left out and counted (.github#132).
+    each with its findings in a collapsed block (fix round 1 of #205), within ``COMMENT_BYTES``:
+    the oldest runs first as their line alone, and then left out and counted (.github#132).
     """
     commit = f"https://github.com/{repo}/commit/{head}"
     findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
@@ -6408,6 +6487,7 @@ def verdict_comment(
     answered = answered if isinstance(answered, str) and SHA.fullmatch(answered) else None
     # The earlier runs, the newest within the bytes that GitHub takes (.github#132).
     kept, dropped = runs_kept(replaced)
+    kept = [dict(entry) for entry in kept]
     while True:
         hidden = run_line(
             head,
@@ -6419,15 +6499,35 @@ def verdict_comment(
             kept=kept,
             dropped=dropped,
         )
-        text = [*lines, *kept_lines(kept, dropped, repo), "", hidden]
+        text = [*lines, *kept_lines(kept, dropped, repo, whole), "", hidden]
         body = redact("\n".join(text) + "\n")
         excess = len(body.encode("utf-8")) - COMMENT_BYTES
         if not kept or excess <= 0:
             return body, ready
-        # An entry takes fewer than ENTRY_BYTES in its line and the hidden line, so this many
-        # leave no more out than the limit needs.
+        listing = [n for n, entry in enumerate(kept) if entry.get(ITEMS_KEY)]
+        if listing:
+            # The oldest runs first stand as their line alone, as many as the excess needs
+            # (fix round 1 of #205).
+            for number in listing:
+                excess -= items_bytes(kept[number], number + 1, repo, whole)
+                kept[number] = {key: kept[number].get(key) for key in ENTRY_KEYS}
+                if excess <= 0:
+                    break
+            continue
+        # Each kept as its line alone takes fewer than ENTRY_BYTES in its line and the hidden
+        # line, so this many leave no more out than the limit needs.
         left = min(len(kept), max(1, excess // ENTRY_BYTES))
         kept, dropped = kept[left:], dropped + left
+
+
+def items_bytes(entry: Mapping[str, object], number: int, repo: str, whole: str) -> int:
+    """The bytes that the findings of ``entry`` take in its block and in the hidden line.
+
+    That is what keeping it as its line alone saves, near enough (fix round 1 of #205).
+    """
+    block = "\n".join(kept_block(entry, number, repo, whole)[1:])
+    items = entry.get(ITEMS_KEY)
+    return len(block.encode("utf-8")) + len(_hidden_json(items).encode("utf-8")) + 2
 
 
 def kept_item(entry: Mapping[str, object], repo: str) -> str:
@@ -6449,8 +6549,35 @@ def kept_item(entry: Mapping[str, object], repo: str) -> str:
     return f"A run judged {at}: {verdict_words}, {found}; it named no run of its own."
 
 
-def kept_lines(kept: Sequence[Mapping[str, object]], dropped: int, repo: str) -> list[str]:
-    """The comment's list of the earlier runs it keeps, after the run before; none without."""
+def kept_block(
+    entry: Mapping[str, object], number: int, repo: str, whole: str = "the pull request"
+) -> list[str]:
+    """One earlier run of the list: its line, and under it its findings in a collapsed block.
+
+    Each finding shows its place, its text and whether it blocked, where the comment still lists
+    them (fix round 1 of #205). The findings listed under a run before show no quote.
+    """
+    lines = [f"{number}. {kept_item(entry, repo)}"]
+    items = entry.get(ITEMS_KEY)
+    items = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+    if not items:
+        return lines
+    what = "The finding" if len(items) == 1 else f"The {len(items)} findings"
+    lines += ["", f"<details><summary>{what} of run {number}</summary>", ""]
+    for count, item in enumerate(items, 1):
+        blocks = "yes" if item.get("blocking") is True else "no"
+        lines.append(f"{count}. {_described(item, whole)} Blocks: {blocks}.")
+    return [*lines, "", "</details>"]
+
+
+def kept_lines(
+    kept: Sequence[Mapping[str, object]], dropped: int, repo: str, whole: str = "the pull request"
+) -> list[str]:
+    """The comment's list of the earlier runs it keeps, after the run before; none without.
+
+    A run that the list keeps as its line alone, to stay within GitHub's limit or as the step's
+    first head kept it, is counted on a line (fix round 1 of #205).
+    """
     if not kept and not dropped:
         return []
     lines = ["", KEPT_HEAD, ""]
@@ -6464,7 +6591,27 @@ def kept_lines(kept: Sequence[Mapping[str, object]], dropped: int, repo: str) ->
             ),
             "",
         ]
-    lines += [f"{number}. {kept_item(entry, repo)}" for number, entry in enumerate(kept, 1)]
+    alone = sum(1 for entry in kept if entry.get("findings") and not entry.get(ITEMS_KEY))
+    if alone == 1:
+        lines += [
+            (
+                "1 run is listed without its findings, which this comment does not keep; the job "
+                "summary of its run holds them."
+            ),
+            "",
+        ]
+    elif alone:
+        lines += [
+            (
+                f"{alone} runs are listed without their findings, which this comment does not "
+                "keep; the job summary of each run holds them."
+            ),
+            "",
+        ]
+    for number, entry in enumerate(kept, 1):
+        if lines[-1] == "</details>":
+            lines.append("")
+        lines += kept_block(entry, number, repo, whole)
     return lines
 
 
