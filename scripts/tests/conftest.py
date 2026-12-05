@@ -24,6 +24,10 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # The event of the job (step 6 of .github 0.6.0): a test that plays one sets it.
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    # The run of the job, whose link the check's comment names (step 7 of .github 0.6.0): CI's
+    # own run would reach the script under test, so a test that wants a link sets them.
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
     # The caller's read token (.github#62): a test that wants one sets it.
     monkeypatch.delenv("DOCUMENTS_READ_TOKEN", raising=False)
 
