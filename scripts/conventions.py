@@ -328,6 +328,11 @@ UNQUOTED_LINES = {
 QUOTE_TEST = "quote_test"
 TEST_ANSWERS = ("whole", "written", "named")
 LINES_WRITTEN = "lines_written"
+# The lines of the whole judged range in `lines.json`, from where the range of the pull request or
+# the release starts to the head, beside those after the commit that a run builds on: they answer
+# `written` of a finding that the run carries (fix round 1 of #199). Left out where the run builds
+# on none, whose lines are the whole range's.
+WHOLE_RANGE = "whole_range"
 # The comment's line of the test, under the quote of a finding that quotes a sentence.
 TEST_LINE = (
     "Test of the quote: whole with its subject, {whole}. Written by the judged range, {written}. "
@@ -502,8 +507,11 @@ at most {max_turns} turns, one turn being one response of yours.
    only there, whatever `blocking` you gave. Where the finding names a line of a file, the
    lines that the range added or changed answer `written`, and they decide it: name the line
    where the rule is broken, and for a red `ci` the line that makes it fail where you find it.
-   A finding that carries one of the run before as `open` keeps your `written`, since that run
-   judged the range it was written in. The comment shows the three answers under the quote, so
+   For a finding that carries one of the run before as `open`, `written` answers for the whole
+   judged range of the pull request or the release, the part that the run before judged
+   included, and the lines of that whole range decide it: a line that the release changed
+   anywhere in its range counts. So a finding that blocked on the run before does not stop
+   blocking by this answer alone. The comment shows the three answers under the quote, so
    answer a like case alike on every pull request.
 3. Judge the description (`body` in `{review}/pr.json`) by what the documents ask of a
    pull request, where they ask anything: its sections, its decisions, its proof. Read the
@@ -591,8 +599,11 @@ them alone. Read the files around a change where you need their context, but a f
 what the range changed, or a document it leaves stale. The description and the checks are
 judged as on every run. Where the first message names findings of the runs before,
 `{review}/earlier.json` holds them, and you give each of them its state as item 5 says. The
-lines that answer `written` of item 2 are those of the commits after that commit, so a line
-written up to it, which that run judged, is no line that the range wrote.
+lines that answer `written` of item 2 for a new finding are those of the commits after that
+commit, so a line written up to it, which that run judged, is no line that the range wrote. For
+a finding that carries one of that run as `open`, `written` answers for the whole judged range
+of the pull request or the release, from where it starts to the head, the part that run judged
+included, as item 2 says.
 """
 
 BUILT_MESSAGE = """\
@@ -738,9 +749,12 @@ finding of that run that blocked stops blocking only as `fixed`, or `open` and c
 finding that does not block with that one sentence in `reason`, of which the comment says that
 it blocked before and no longer blocks, and why. An answer that lets it stop blocking without
 that sentence is refused. Call `submit_verdict` with `earlier` then. The lines that answer
-`written` of item 2 are those of the commits after that commit, so a line written up to it,
-which that run judged, is no line that the range wrote. A finding that carries one of that run
-as `open` keeps your `written`, since that run judged the range it was written in.
+`written` of item 2 for a new finding are those of the commits after that commit, so a line
+written up to it, which that run judged, is no line that the range wrote. For a finding that
+carries one of that run as `open`, `written` answers for the whole judged range, from where it
+starts to the commit, the part that run judged included, and the lines of that whole range
+decide it: a line that the range changed anywhere in it counts. So a finding that blocked on
+that run does not stop blocking by this answer alone.
 """
 
 RANGE_BUILT_MESSAGE = """\
@@ -808,7 +822,10 @@ VERDICT_SCHEMA: dict[str, object] = {
                                         "type": "boolean",
                                         "description": "Whether the judged range itself wrote "
                                         "what breaks the rule. Where the finding names a line, "
-                                        "the lines that the range changed decide it.",
+                                        "the lines that the range changed decide it. For a "
+                                        "finding that carries one of the run before as open, "
+                                        "it answers for the whole judged range, the part that "
+                                        "run judged included.",
                                     },
                                     "named": {
                                         "type": "boolean",
@@ -2047,12 +2064,22 @@ def range_lines(patch: bytes) -> dict[str, list[list[int]]]:
     return runs
 
 
-def write_lines(workspace: Path, review: Path, head: str, summary: str | None) -> None:
+def write_lines(
+    workspace: Path,
+    review: Path,
+    head: str,
+    summary: str | None,
+    whole: Sequence[str] | None = None,
+) -> None:
     """``lines.json``: the lines of ``head`` that the judged range changed, and its files.
 
     The lines come from ``diff.patch``, as the judge reads it (``range_lines``), and the files
     from the checkout's tree of ``head``, the judged commit: None where it does not give that
-    tree, and the job summary names that commit (.github#106).
+    tree, and the job summary names that commit (.github#106). Where the run builds on an
+    earlier one, ``whole`` names the diff of the whole judged range, from where it starts to
+    ``head``, and its lines go under ``whole_range``: they answer the second question of the
+    fixed test of a finding that the run carries (fix round 1 of #199). The checkout already
+    holds that history, which the run walked to find the commit it builds on.
     """
     tree = _local_tree(workspace, head)
     if tree is None:
@@ -2066,6 +2093,8 @@ def write_lines(workspace: Path, review: Path, head: str, summary: str | None) -
         "files": range_lines((review / "diff.patch").read_bytes()),
         "tree": None if tree is None else sorted(tree),
     }
+    if whole is not None:
+        data[WHOLE_RANGE] = range_lines(_git(workspace, *DIFF_ARGS, *whole))
     (review / LINES_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -2230,6 +2259,8 @@ def prepare(
         own = earlier if earlier is not None else _own_run(pr_json)
         start = since if tag is not None else _merge_base(workspace, base, head)
         built, unread = find_built(repo, workspace, start, head, own)
+    # The whole judged range, which the lines of a carried finding speak of (fix round 1 of #199).
+    whole = (f"{since}...{head}",)
     if built is not None:
         _notice(built_notice(built, "the head"), summary)
         since = built.commit
@@ -2254,7 +2285,7 @@ def prepare(
         f"--format={LOG_FORMAT}",
         f"{since}..{head}",
     )
-    write_lines(workspace, review, head, summary)
+    write_lines(workspace, review, head, summary, whole if built is not None else None)
     (review / "pr.json").write_bytes(pr_json)
     version = None
     if release:
@@ -2433,7 +2464,15 @@ def prepare_range(
     links = _links_documents(workspace, main, repo)
     built, unread = find_built(repo, workspace, since, commit, None) if links else (None, None)
     untagged = "conventions: no release tag is reachable from the commit; the review judges what"
+    whole: tuple[str, ...] | None = None
     if built is not None:
+        # The whole judged range, which the lines of a carried finding speak of (fix round 1 of
+        # #199): from the tag or the first parent, or for a commit with no parent its own change.
+        if since is None:
+            empty = _git(workspace, "hash-object", "-t", "tree", os.devnull).decode().strip()
+            whole = (empty, commit)
+        else:
+            whole = (f"{since}...{commit}",)
         since = built.commit
         diff, log = (f"{since}...{commit}",), (f"{since}..{commit}",)
         _notice(built_notice(built, f"the commit {commit}"), summary)
@@ -2453,7 +2492,7 @@ def prepare_range(
     _git_to_file(
         workspace, review / "log.txt", "log", "--no-decorate", f"--format={LOG_FORMAT}", *log
     )
-    write_lines(workspace, review, commit, summary)
+    write_lines(workspace, review, commit, summary, whole)
     meta = {
         "kind": RANGE_KIND,
         "repo": repo,
@@ -3179,10 +3218,14 @@ def tested(args: Mapping[str, object], material: Material, sandbox: Sandbox) -> 
     with its subject, the judged range wrote what breaks the rule, and the sentence names the
     case. The second is the lines' where they tell it (``written_by_lines``), recorded as
     ``lines_written``, and they decide it. A finding that carries one of the run before, open,
-    takes no mark (``settled``), so its second answer stays the judge's. A finding that quotes
-    none keeps the judge's ``blocking`` and records no test: the rule of the quote takes it then.
+    takes no mark (``settled``), but its second answer speaks of the whole judged range, so the
+    lines of that range decide it too (fix round 1 of #199): ``lines`` where the run builds on
+    none, and ``whole_range`` where it builds on an earlier run, whose ``lines`` stop at the
+    commit it built on. A finding that quotes none keeps the judge's ``blocking`` and records no
+    test: the rule of the quote takes it then.
     """
     carried = open_carriers(args)
+    whole = material if material.built is None else replace(material, lines=material.whole_range)
     findings: list[dict[str, object]] = []
     for number, finding in enumerate(args["findings"], 1):
         item = {key: value for key, value in finding.items() if key != QUOTE_TEST}
@@ -3190,9 +3233,8 @@ def tested(args: Mapping[str, object], material: Material, sandbox: Sandbox) -> 
         if quoted(item) and isinstance(test, Mapping):
             answers = {key: test[key] is True for key in TEST_ANSWERS}
             written = answers["written"]
-            by_lines = None
-            if number not in carried:
-                by_lines = written_by_lines(settled(item, material, sandbox))
+            judged = whole if number in carried else material
+            by_lines = written_by_lines(settled(item, judged, sandbox))
             item[QUOTE_TEST] = answers
             if by_lines is not None:
                 item[LINES_WRITTEN] = written = by_lines
@@ -3433,6 +3475,10 @@ class Material:
     # The files of the head's tree: of a file the range did not change, only one of them is
     # marked. None where the checkout did not give that tree: such a file is then not compared.
     head_files: frozenset[str] | None = frozenset()
+    # The lines of the whole judged range where the review builds on an earlier run, which answer
+    # `written` of a finding it carries (fix round 1 of #199); None where it builds on none, whose
+    # ``lines`` are the whole range's.
+    whole_range: dict[str, tuple[tuple[int, int], ...]] | None = None
     # A range of commits, no pull request (step 3.1 of .github 0.5.0): ``head`` is its commit,
     # ``pr`` 0 and ``base`` empty, ``since`` the release tag's commit, or where no release tag is
     # reachable the commit's first parent (.github#138), and empty for a commit with no parent.
@@ -3481,7 +3527,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         raise PrepareError(f"{review_label}/meta.json names no release version")
     documents = _documents(review, review_label)
     earlier = _load_earlier(review, review_label)
-    lines, head_files = _load_lines(review, review_label, head)
+    lines, head_files, whole_range = _load_lines(review, review_label, head)
     built, unread = _built_meta(meta, review_label)
     return Material(
         workspace,
@@ -3499,6 +3545,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         earlier=earlier,
         lines=lines,
         head_files=head_files,
+        whole_range=whole_range,
         built=built,
         unread=unread,
         own=None if own is None else tuple(own),
@@ -3584,7 +3631,7 @@ def load_range_material(workspace: Path, review: Path) -> Material:
         raise PrepareError(f"{label}/meta.json names no range")
     documents = _documents(review, label)
     earlier = _load_earlier(review, label)
-    lines, head_files = _load_lines(review, label, commit)
+    lines, head_files, whole_range = _load_lines(review, label, commit)
     built, unread = _built_meta(meta, label)
     return Material(
         workspace,
@@ -3600,6 +3647,7 @@ def load_range_material(workspace: Path, review: Path) -> Material:
         earlier=earlier,
         lines=lines,
         head_files=head_files,
+        whole_range=whole_range,
         is_range=True,
         built=built,
         unread=unread,
@@ -3645,39 +3693,56 @@ def _load_earlier(review: Path, label: str) -> EarlierRun | None:
     return EarlierRun(head, findings, len(decisions), heads=heads if set(heads) != {head} else None)
 
 
+Runs = dict[str, tuple[tuple[int, int], ...]]
+
+
+def _runs(files: object) -> tuple[Runs, bool]:
+    """``files`` of ``lines.json`` as runs of lines by path, and whether each value is a line."""
+    if not isinstance(files, dict):
+        raise TypeError("the lines are no mapping")
+    lines = {
+        str(path): tuple((int(first), int(last)) for first, last in runs)
+        for path, runs in files.items()
+    }
+    numbers = all(
+        isinstance(value, int) and not isinstance(value, bool)
+        for runs in files.values()
+        for run in runs
+        for value in run
+    )
+    return lines, numbers
+
+
 def _load_lines(
     review: Path, label: str, head: str
-) -> tuple[dict[str, tuple[tuple[int, int], ...]] | None, frozenset[str] | None]:
-    """The lines that the judged range changed, and the head's files, from ``lines.json``.
+) -> tuple[Runs | None, frozenset[str] | None, Runs | None]:
+    """The lines that the judged range changed, the head's files, and the whole range's lines.
 
-    None and no files where prepare wrote no ``lines.json``; PrepareError where it names another
-    head or does not read as runs of lines and paths.
+    From ``lines.json``: None and no files where prepare wrote none; PrepareError where it names
+    another head or does not read as runs of lines and paths. The whole range's lines are None
+    where the run builds on none (fix round 1 of #199).
     """
     if not (review / LINES_FILE).exists():
-        return None, frozenset()
+        return None, frozenset(), None
     problem = PrepareError(f"{label}/{LINES_FILE} is unreadable")
     try:
         data = json.loads((review / LINES_FILE).read_text(encoding="utf-8"))
-        files, tree = data["files"], data["tree"]
-        lines = {
-            str(path): tuple((int(first), int(last)) for first, last in runs)
-            for path, runs in files.items()
-        }
+        tree = data["tree"]
+        lines, numbers = _runs(data["files"])
+        whole, whole_numbers = None, True
+        if WHOLE_RANGE in data:
+            whole, whole_numbers = _runs(data[WHOLE_RANGE])
         readable = (
             data["head"] == head
-            and all(
-                isinstance(value, int) and not isinstance(value, bool)
-                for runs in files.values()
-                for run in runs
-                for value in run
-            )
+            and numbers
+            and whole_numbers
             and (tree is None or (isinstance(tree, list) and all(isinstance(p, str) for p in tree)))
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise problem from exc
     if not readable:
         raise problem
-    return lines, None if tree is None else frozenset(tree)
+    return lines, None if tree is None else frozenset(tree), whole
 
 
 def system_prompt(material: Material, max_turns: int) -> list[dict[str, object]]:

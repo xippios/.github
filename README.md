@@ -462,10 +462,15 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     changed file or one of a file that it left as it was it did not, so a rule broken in a line
     that the range did not change does not block (https://github.com/xippios/.github/issues/151).
     Where the finding names no line, as an omission, a file added or removed, a commit or the
-    description does, or its file was not compared, the judge's answer stands. A finding that
-    carries, as open, one of the run before takes no mark (above), so its `written` stays the
-    judge's. A run that builds on an earlier one answers `written` by the lines of the commits
-    after the commit it built on. The script refuses a verdict whose finding quotes a sentence
+    description does, or its file was not compared, the judge's answer stands. A run that builds
+    on an earlier one answers `written` of a new finding by the lines of the commits after the
+    commit it built on. A finding that carries, as open, one of the run before takes no mark
+    (above), but its `written` answers for the whole judged range of the pull request or the
+    release, the part that the run before judged included, and the lines of that whole range
+    decide it, so the same finding on the same line answers alike on every run that gives or
+    carries it. `lines.json` holds them under `whole_range` where the run builds on an earlier
+    one, from the diff of the whole range that the checkout already holds, since the run walked
+    its history to find the commit it built on. The script refuses a verdict whose finding quotes a sentence
     without the three answers, as it refuses a malformed verdict, and makes no second call of the
     judge. A finding that quotes no sentence, a red `ci` among them where the judge quotes none,
     records no answers and blocks as the rule of the quote says (above): it does not block, but
@@ -661,7 +666,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     that quotes a sentence answers the three questions of a pull request's (above), by the same
     code, and blocks where all three hold and only there. Its `written` is answered by the lines
     that the range changed where it names a line, those of the commits after the commit built
-    on where the run builds on one, and the comment shows the answers under its quote.
+    on where the run builds on one, and for a finding that carries one of that run, open, those
+    of the whole range from where it starts to the commit. The comment shows the answers under
+    its quote.
   - **What the range itself breaks** (https://github.com/xippios/.github/issues/151,
     https://github.com/xippios/.github/issues/152): a finding of a range blocks only where the
     range itself breaks the rule, in a line that it adds or changes, in a file that it adds or
