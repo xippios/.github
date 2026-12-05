@@ -217,7 +217,12 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     ends it before any read.
   - **The range**: on a release pull request the review judges everything from the last release
     tag (`v*`) reachable from the base to the head, since the pull request's own diff is the
-    CHANGELOG and the bump. Without a tag it judges the pull request's own diff and says so. Any
+    CHANGELOG and the bump. Without a tag it is a first release, and the review judges every
+    commit from the first commit to the head, the head's whole tree against the empty tree, since
+    a first release ships every commit since the first as a later one ships every commit since
+    its tag, so a new repository's code is read once before it releases
+    (https://github.com/xippios/.github/issues/177). The first commit is the root of the head's
+    first-parent line; the job summary, the first message and the comment name it. Any
     other pull request is judged on its own diff, merge base to head. The head is checked out
     with its full history, which brings the default branch, where the README and its documents
     are read, and the release tags, where a release's range starts. Where a run judged a commit
@@ -358,6 +363,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     head, off the line or below the commit built on: both runs' findings get their states, each
     finding once, and the comment lists each run's findings under the commit it judged. What a
     run builds on decides the range it judges, never whether an earlier finding gets its state.
+    A first release builds on its own run before alone, and only on one that judged from the first
+    commit too, whose hidden line says so: a run on a merge in a repository without a tag judged
+    that merge's change against its first parent and not what came before it, and a run of the
+    form before this rule judged the pull request's own diff, so neither narrows the range of a
+    first release, and no check of the line is read for it. The findings of such a run before
+    still get their states. A whole tree that outgrows the turn cap or the timeout ends the review
+    without a verdict, so the check fails and never passes a release whose code it did not read.
     Where no commit of the line was judged, the run judges the whole range as before. A head
     that does not descend from a judged commit by its first parents, as on a branch cut before
     it or after a rewritten history, builds on none for that commit, and a run on the very head
@@ -595,6 +607,14 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     request without a milestone. Then the gate reads the open issues of the milestone, keeps
     its steps and takes out those that the pull request closes: a step left holds the range,
     and the sentence names it; with none left, or none open at all, the range is judged.
+    Where no release tag is reachable from the commit, a merge that leaves a step open is
+    judged too, on its own change, and the sentence says so
+    (https://github.com/xippios/.github/issues/166). To know it, the gate reads the tags of the
+    repository and compares them with the commit, the highest first, as `git describe` of the job
+    `range` finds the last release tag: a tag whose name starts with `v`, on the commit or one that
+    GitHub's comparison finds the commit ahead of, is reachable, and the first such tag ends the
+    reads. A tag on a branch that the default branch never merged is not reachable. The gate reads
+    the tags only where a step is left open, so the merge of a package's last step reads none.
   - **A step** is an open issue of the milestone whose type is `step`, compared without case.
     An issue that carries no type is a step where its title has the step form of a coordinate
     repository's issues, a version, the word `Step`, a number or a number and one follow-up
@@ -625,9 +645,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     their absence is no finding. Where no release tag is reachable from the commit, the run
     judges what the commit of the event changed against its first parent, which for a merge is
     the merged pull request's whole change, as the review of a release pull request without a
-    tag judges the pull request's own diff (https://github.com/xippios/.github/issues/138). So
-    before a repository's first release, a step that merged before the merge a run judges is
-    judged by no run until the first tag exists. A commit with no parent is judged on its own
+    tag judged its own diff before step 4 of `.github 0.6.0`
+    (https://github.com/xippios/.github/issues/138). The gate lets the merge of every step run in
+    such a repository, so every merged step of a package in a repository without a tag is judged
+    by one run, each on its own pull request's change, and a package that never releases is
+    judged whole too (https://github.com/xippios/.github/issues/166). Each such merge now starts a
+    model run where it started none before, as on the hosts and sites of the web workspace, which
+    carry no tag. A commit with no parent is judged on its own
     change, and the job summary says which. A commit that carries the last release tag holds no commit after it: the job passes with its
     notice, makes no model call and posts no comment. A README that links no documents passes
     with its notice and makes no model call, as for a pull request.
@@ -640,8 +664,15 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     verdict; a skipped check, a missing comment, a comment of another commit, and the two cases
     of a passed check without a model call, which post no comment, count for nothing. Where no
     release tag is reachable, the run judges the commit's change against its first parent and
-    builds on none. The reads, their limits and a read that fails are as for a pull request,
-    and the job summary and the comment say what the run built on.
+    builds on none, and reads no run before. The reads, their limits and a read that fails are as
+    for a pull request, and the job summary and the comment say what the run built on. The
+    comment's `Judged:` line says which commits the run judged: where no release tag is
+    reachable, it names the first parent and says that it judged one pull request's change, and
+    its line `Built on:` says that such a run builds on no run before. No comment says that the
+    whole range was judged where the run judged one pull request's change, a pull request's own
+    review included; a first release's names its first commit (step 4 of `.github 0.6.0`). A run
+    reads a comment of the form before as before: its hidden line is the same but for the key
+    that a first release's adds.
   - **The check** `range / range` on the commit of the event is in one of three states.
     passed: the range was judged `ready`, or nothing was there to judge, a README that links no
     documents, or a commit that carries the last release tag, each with its notice and no model
@@ -1004,7 +1035,8 @@ A dry run clones the pull request into a temporary directory (or `--workdir`, ke
 the material as the workflow does, the documents from the clone's `origin/main`, which also
 stands for the default branch from which the pull request's own commits are told (`--main`
 names another ref for both), and a pull request labeled `release` or titled `<version>
-Release` on its release's range, with its version, and runs the review. On a pull request
+Release` on its release's range, with its version, a first release on every commit up to its
+head, and runs the review. On a pull request
 that merged, whose head the default branch already holds, the pull request's own commits are
 read from the merge base of its base and its head, so the judge is told the commits that a
 run on the open pull request was told. It then

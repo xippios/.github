@@ -16,7 +16,8 @@ and without uv; the review imports ``anthropic`` where it calls the API.
 - ``prepare`` writes the material the review judges to ``.review/`` in the checkout of the
   pull request's head, after emptying it: ``diff.patch`` and ``log.txt`` of the range (merge
   base to head; on a release pull request, ``--release``, from the last release tag reachable
-  from the base, or the pull request's own range without one), ``pr.json`` and
+  from the base, or without one, a first release's, every commit from the first one, the head's
+  whole tree against the empty tree, step 4 of .github 0.6.0), ``pr.json`` and
   ``checks.json`` (by ``gh``), ``meta.json`` (the coordinates and the range, for ``review``,
   and on a release pull request the version it ships, read from its title, else from the
   ``[project]`` version of the head's ``pyproject.toml``),
@@ -56,7 +57,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   ready one judges the commits after that commit alone; one built on a run that was not ready
   judges them too, and ``earlier.json`` holds that run's findings for their states. Where no
   commit on the line was judged, or the reads of the runs before fail or outlast their limits,
-  the run builds on none and judges the whole range, and the job summary says which.
+  the run builds on none and judges the whole range, and the job summary says which. A first
+  release builds on its own run before alone, where that run judged from the first commit too
+  (``first_release_built``), and reads no check of the line.
 - ``review`` runs the review on the Messages API with ``claude-opus-5-5``, at effort ``xhigh``
   (.github#93), within the turn cap of 160, each turn streamed with ``max_tokens`` 64,000
   (thinking counts against it): the instructions and the documents in the system
@@ -103,7 +106,9 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   branch judges it where the pull request whose merge made the commit is no release PR, carries
   a milestone and closes every open step of it (step 3 of .github 0.5.0). A push whose answer
   names no such pull request is asked again after a few seconds, a few times, before the gate
-  says that no merge made the commit (``merged_pull_of_push``, .github#179).
+  says that no merge made the commit (``merged_pull_of_push``, .github#179). Where a step is
+  left open and no release tag is reachable from the commit (``release_tag_reachable``), the
+  push judges it too, each merge on its own change (step 4 of .github 0.6.0, .github#166).
 - ``range-key``, ``range-prepare`` and ``range-verdict`` are the steps of the job ``range`` of
   conventions-range.yml (step 3.1 of .github 0.5.0), which runs ``review`` between the last
   two. ``range-key`` fails where the caller passed no key, with the sentence of ``gate``,
@@ -113,7 +118,8 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   (.github#138), the documents as ``prepare`` reads them, and no pull request, so no
   ``pr.json``, no ``checks.json`` and no version; a commit that carries the last release tag
   has nothing to judge and writes ``review=false``. It builds on the judged commit of its line
-  as ``prepare`` does, a range having no run before of its own. The material says it is a
+  as ``prepare`` does, a range having no run before of its own, and without a release tag
+  builds on none and reads no run before (step 4 of .github 0.6.0). The material says it is a
   range, so
   ``review`` gives the judge the range's own instructions, first message and tools, and the
   texts of a pull request's review stay as they are. ``range-verdict`` writes the check's
@@ -155,6 +161,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import json
 import os
 import posixpath
@@ -446,6 +453,33 @@ NONE_LINE = (
     "Built on: nothing. No run before judged a commit of this range, so the whole range was judged."
 )
 UNREAD_LINE = "Built on: nothing. The runs before could not be read, so the whole range was judged."
+# The line where the run judged one pull request's change or every commit from the first one,
+# which no longer says the whole range (step 4 of .github 0.6.0): a pull request that is no
+# release, a first release, and a range without a release tag, which builds on no run before.
+PULL_NONE_LINE = (
+    "Built on: nothing. No run before judged a commit of this pull request, so the pull "
+    "request's whole change was judged."
+)
+PULL_UNREAD_LINE = (
+    "Built on: nothing. The runs before could not be read, so the pull request's whole change "
+    "was judged."
+)
+FIRST_NONE_LINE = (
+    "Built on: nothing. No run before judged a commit of this range, so every commit from the "
+    "first one was judged."
+)
+UNTAGGED_LINE = (
+    "Built on: nothing. Without a release tag a run judges one change against its first parent "
+    "and builds on no run before."
+)
+PARENTLESS_LINE = (
+    "Built on: nothing. Without a release tag a run judges one commit's own change and builds on "
+    "no run before."
+)
+# The key of the hidden line of a run that judged every commit from the first one, a first
+# release's, on which a later run of that release builds (step 4 of .github 0.6.0, .github#177).
+# A run of the form before carries none and judged no such range.
+FROM_FIRST = "from_first"
 
 INSTRUCTIONS = """\
 You are the `conventions` check of a repository of the xippios organization. You read and
@@ -569,11 +603,14 @@ the version, and the diff prepared for you holds everything the release ships. I
 is under `{review}/`, the {documents} under `{review}/documents/`. Read what you need with \
 the tools, then call `submit_verdict`."""
 
-UNTAGGED_MESSAGE = """\
-Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} The range is \
-the pull request's own, from the merge base of base and head to the head, since no release tag is \
-reachable from the base. Its material is under `{review}/`, the {documents} under \
-`{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
+# A first release: no release tag is reachable from the base, so the range is every commit up to
+# the head, the head's whole tree against the empty tree (step 4 of .github 0.6.0, .github#177).
+FIRST_RELEASE_MESSAGE = """\
+Review the release pull request {repo}#{pr}: base {base}, head {head}.{version} No release tag is \
+reachable from the base, so this is a first release, and the range is every commit up to the \
+head, from the first commit {root}: the diff prepared for you holds the head's whole tree against \
+the empty tree, everything the release ships. Its material is under `{review}/`, the {documents} \
+under `{review}/documents/`. Read what you need with the tools, then call `submit_verdict`."""
 
 # Appended to the first message where the run before gave findings (.github#95).
 EARLIER_MESSAGE = """\
@@ -1773,6 +1810,9 @@ class EarlierRun:
     # The head that each finding's run judged, where ``earlier.json`` holds two runs' findings
     # (fix round 1 of #142); None where all are ``head``'s.
     heads: list[str] | None = None
+    # Whether that run judged every commit from the first one, a first release's (step 4 of
+    # .github 0.6.0): only such a run is built on by a later run of a first release.
+    from_first: bool = False
 
 
 def finding_problem(finding: object) -> str | None:
@@ -1853,7 +1893,9 @@ def run_state(body: str) -> EarlierRun | None:
     """The run that a comment of the check carries in its hidden line; None where it has none.
 
     A comment written before .github#95 has no such line, and a line that does not read as a
-    head and its findings counts as none: the review then judges as on a first run.
+    head and its findings counts as none: the review then judges as on a first run. A line that
+    says its run judged every commit from the first one (``FROM_FIRST``, step 4 of .github 0.6.0)
+    gives ``from_first``; a line of the form before says nothing of it and reads as before.
     """
     found = RUN_LINE.findall(body)
     if not found:
@@ -1869,7 +1911,10 @@ def run_state(body: str) -> EarlierRun | None:
     if any(finding_problem(finding) for finding in findings):
         return None
     return EarlierRun(
-        head, [dict(finding) for finding in findings], ready=run_ready(body, findings)
+        head,
+        [dict(finding) for finding in findings],
+        ready=run_ready(body, findings),
+        from_first=run.get(FROM_FIRST) is True,
     )
 
 
@@ -2255,29 +2300,42 @@ def prepare(
     there is anything to judge.
     """
     review = _fresh_review(workspace)
-    since, tag = base, None
+    since: str | None = base
+    tag, root = None, None
     if release:
         tag = last_release_tag(workspace, base)
         if tag is not None:
             since = _git(workspace, "rev-parse", f"{tag}^{{commit}}").decode().strip()
+        else:
+            # A first release: every commit from the first one (step 4 of .github 0.6.0).
+            since, root = None, first_commit(workspace, head)
     pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
     # The judged commit to build on (step 4 of .github 0.5.0), only where there is anything to
-    # judge: after the start of the range as today, the tag's commit or the merge base.
+    # judge: after the start of the range as today, the tag's commit or the merge base. A first
+    # release builds on its own run before alone, where that run judged from the first commit.
     links = _links_documents(workspace, main, repo)
     built, unread, own = None, None, None
     if links:
         own = earlier if earlier is not None else _own_run(pr_json)
-        start = since if tag is not None else _merge_base(workspace, base, head)
-        built, unread = find_built(repo, workspace, start, head, own)
+        if root is not None:
+            built = first_release_built(workspace, head, own)
+        else:
+            start = since if tag is not None else _merge_base(workspace, base, head)
+            built, unread = find_built(repo, workspace, start, head, own)
     # The whole judged range, which the lines of a carried finding speak of (fix round 1 of #199).
-    whole = (f"{since}...{head}",)
+    empty = _git(workspace, "hash-object", "-t", "tree", os.devnull).decode().strip()
+    whole = (f"{since}...{head}",) if since is not None else (empty, head)
+    diff, log = (f"{since}...{head}",), (f"{since}..{head}",)
+    if since is None:
+        diff, log = (empty, head), (head,)
     if built is not None:
         _notice(built_notice(built, "the head"), summary)
         since = built.commit
-    elif release and tag is None:
+        diff, log = (f"{since}...{head}",), (f"{since}..{head}",)
+    elif root is not None:
         _notice(
-            "conventions: a release PR without a release tag reachable from the base; the "
-            "review judges the PR's own diff",
+            "conventions: a first release: no release tag is reachable from the base, so the "
+            f"review judges every commit from the first commit {root} to the head",
             summary,
         )
     elif release:
@@ -2286,14 +2344,9 @@ def prepare(
             "to the head",
             summary,
         )
-    _git_to_file(workspace, review / "diff.patch", *DIFF_ARGS, f"{since}...{head}")
+    _git_to_file(workspace, review / "diff.patch", *DIFF_ARGS, *diff)
     _git_to_file(
-        workspace,
-        review / "log.txt",
-        "log",
-        "--no-decorate",
-        f"--format={LOG_FORMAT}",
-        f"{since}..{head}",
+        workspace, review / "log.txt", "log", "--no-decorate", f"--format={LOG_FORMAT}", *log
     )
     write_lines(workspace, review, head, summary, whole if built is not None else None)
     (review / "pr.json").write_bytes(pr_json)
@@ -2325,6 +2378,7 @@ def prepare(
         "release": release,
         "since": since,
         "tag": tag,
+        **({"root": root} if root is not None else {}),
         "version": version,
         "built": built.meta() if built is not None else None,
         "unread": unread,
@@ -2382,7 +2436,9 @@ def _merge_base(workspace: Path, base: str, head: str) -> str | None:
     return line if proc.returncode == 0 and SHA.fullmatch(line) else None
 
 
-def own_commits(workspace: Path, main: str, base: str, since: str, head: str) -> list[str] | None:
+def own_commits(
+    workspace: Path, main: str, base: str, since: str | None, head: str
+) -> list[str] | None:
     """The pull request's own commits where the default branch already holds part of its range.
 
     ``main`` stands for the default branch, which holds the range up to the merge base of
@@ -2393,7 +2449,8 @@ def own_commits(workspace: Path, main: str, base: str, since: str, head: str) ->
     commit below a merge of the default branch into the pull request's branch among them (step
     6.3 of .github 0.5.0). None where that merge base reaches no commit of the range, so the
     whole range is the pull request's own, or where git gives no answer; an empty list where
-    the default branch holds every commit of the range.
+    the default branch holds every commit of the range. ``since`` None is a first release's
+    range, every commit from the first one, which reaches every commit below that merge base.
     """
     held = _merge_base(workspace, main, head)
     if held == head:
@@ -2401,10 +2458,12 @@ def own_commits(workspace: Path, main: str, base: str, since: str, head: str) ->
     if held is None or held == since:
         return None
     # 1 is git's word for not an ancestor; any other answer names no commit.
-    proc = _run(["git", "-C", str(workspace), "merge-base", "--is-ancestor", held, since])
-    if proc.returncode != 1:
-        return None
-    listed = _run(["git", "-C", str(workspace), "rev-list", head, f"^{held}", f"^{since}"])
+    if since is not None:
+        proc = _run(["git", "-C", str(workspace), "merge-base", "--is-ancestor", held, since])
+        if proc.returncode != 1:
+            return None
+    below = [f"^{since}"] if since is not None else []
+    listed = _run(["git", "-C", str(workspace), "rev-list", head, f"^{held}", *below])
     commits = listed.stdout.decode("utf-8", errors="replace").split()
     if listed.returncode != 0 or not all(SHA.fullmatch(sha) for sha in commits):
         return None
@@ -2420,6 +2479,32 @@ def _fresh_review(workspace: Path) -> Path:
         shutil.rmtree(review)
     review.mkdir()
     return review
+
+
+def first_commit(workspace: Path, head: str) -> str:
+    """The first commit of ``head``'s first-parent line, where a first release's range starts."""
+    line = _git(workspace, "rev-list", "--first-parent", "--max-parents=0", head).decode().split()
+    if not line or not SHA.fullmatch(line[-1]):
+        raise PrepareError(f"git names no first commit of the head {printable(head)}")
+    return line[-1]
+
+
+def first_release_built(workspace: Path, head: str, own: EarlierRun | None) -> Built | None:
+    """The run a first release builds on: its own run before, or None.
+
+    That run counts where it judged every commit from the first one and its head lies on the
+    head's first-parent line below the head. A run on a merge in a repository without a tag
+    judged that merge's change against its first parent and not what came before it
+    (.github#138), so no such run is built on, and neither is a run before of the form before
+    step 4 of .github 0.6.0, which judged the pull request's own diff: its findings still get
+    their states.
+    """
+    if own is None or own.ready is None or not own.from_first or own.head == head:
+        return None
+    line = _run(["git", "-C", str(workspace), "rev-list", "--first-parent", head])
+    if line.returncode or own.head not in line.stdout.decode("utf-8", errors="replace").split():
+        return None
+    return Built(own.head, bool(own.ready), None, BY_PULL, own.findings)
 
 
 def first_parent(workspace: Path, commit: str) -> str | None:
@@ -2470,8 +2555,10 @@ def prepare_range(
         )
         _output("review", "false")
         return 0
-    # The judged commit to build on (step 4 of .github 0.5.0), after where the range starts.
-    links = _links_documents(workspace, main, repo)
+    # The judged commit to build on (step 4 of .github 0.5.0), after where the range starts. A
+    # range without a release tag is one commit's change and builds on none (step 4 of .github
+    # 0.6.0), so it reads no run before.
+    links = _links_documents(workspace, main, repo) and tag is not None
     built, unread = find_built(repo, workspace, since, commit, None) if links else (None, None)
     untagged = "conventions: no release tag is reachable from the commit; the review judges what"
     whole: tuple[str, ...] | None = None
@@ -2514,7 +2601,7 @@ def prepare_range(
         size = (review / name).stat().st_size
         print(f"conventions: {REVIEW_DIR}/{name} {size} bytes", flush=True)
     count = write_documents(workspace, main, repo, review, summary, commit)
-    if count and built is None:
+    if count and built is None and tag is not None:
         _notice(UNREAD.format(why=unread) if unread else NONE_JUDGED, summary)
     elif count and built is not None and built.findings:
         # The findings of the run built on get their states whatever its verdict, with no
@@ -3503,6 +3590,9 @@ class Material:
     # The pull request's own commits where the default branch already holds part of its range
     # (``own_commits``), empty where it holds all of it; None where it holds none, and on a range.
     own: tuple[str, ...] | None = None
+    # A first release's first commit, where its range starts, ``since`` empty then unless it builds
+    # on its own run before (step 4 of .github 0.6.0, .github#177); None on any other review.
+    root: str | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -3520,14 +3610,21 @@ def load_material(workspace: Path, review: Path) -> Material:
     try:
         meta = json.loads((review / "meta.json").read_text(encoding="utf-8"))
         repo, pr, base, head = meta["repo"], meta["pr"], meta["base"], meta["head"]
-        release, since, tag = bool(meta.get("release")), meta.get("since") or base, meta.get("tag")
+        release, since, tag = bool(meta.get("release")), meta.get("since"), meta.get("tag")
         main = str(meta.get("main") or "main")
-        version, own = meta.get("version"), meta.get("own")
+        version, own, root = meta.get("version"), meta.get("own"), meta.get("root")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
     if not (isinstance(repo, str) and REPO_NAME.fullmatch(repo) and isinstance(pr, int)):
         raise PrepareError(f"{review_label}/meta.json names no pull request")
-    if not all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in (base, head, since)):
+    # A first release names its first commit, and its range starts there where it builds on no
+    # run (step 4 of .github 0.6.0); any other range starts at ``since``, else at the base.
+    if root is not None and not (release and isinstance(root, str) and SHA.fullmatch(root)):
+        raise PrepareError(f"{review_label}/meta.json names no first commit of a release")
+    if since is None and root is None:
+        since = base
+    starts = (base, head) if since is None else (base, head, since)
+    if not all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in starts):
         raise PrepareError(f"{review_label}/meta.json names no base and head")
     if own is not None and not (
         isinstance(own, list) and all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in own)
@@ -3550,7 +3647,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         review_label,
         documents,
         release=release,
-        since=since,
+        since=since or "",
         tag=tag,
         main=main,
         version=version,
@@ -3561,6 +3658,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         built=built,
         unread=unread,
         own=None if own is None else tuple(own),
+        root=root,
     )
 
 
@@ -3786,8 +3884,10 @@ def first_message(material: Material) -> dict[str, object]:
     if material.built is not None:
         return _built_message(material, BUILT_MESSAGE, BUILT_EARLIER_MESSAGE)
     template = FIRST_MESSAGE
-    if material.release:
-        template = UNTAGGED_MESSAGE if material.tag is None else RELEASE_MESSAGE
+    if material.release and material.tag is not None:
+        template = RELEASE_MESSAGE
+    elif material.release:
+        template = FIRST_RELEASE_MESSAGE
     text = template.format(
         repo=material.repo,
         pr=material.pr,
@@ -3797,6 +3897,7 @@ def first_message(material: Material) -> dict[str, object]:
         documents=f"{count} document{'s' if count != 1 else ''}",
         tag=material.tag,
         since=material.since,
+        root=material.root,
         version=f" It releases version {material.version}." if material.version else "",
     )
     text += held_message(material)
@@ -4276,8 +4377,9 @@ def review(
     built = {"built": material.built, "unread": material.unread is not None}
     outcome.range = {
         "release": material.release,
-        "since": material.since,
+        "since": material.since or None,
         "tag": material.tag,
+        **({"root": material.root} if material.root is not None else {}),
         **built,
     }
     outcome.repo, outcome.pr, outcome.head = material.repo, material.pr, material.head
@@ -4685,6 +4787,57 @@ def closing_issues(repo: str, pr: int, budget: Budget) -> set[int]:
     return closed
 
 
+def _tag_order(tag: tuple[str, str]) -> tuple[int, tuple[int, ...]]:
+    """A release tag's place, highest first once reversed: a release version before any other."""
+    found = RELEASE_TAG.fullmatch(tag[0])
+    return (1, _release(found.group(1))) if found else (0, ())
+
+
+def release_tag_reachable(repo: str, sha: str, budget: Budget) -> bool:
+    """Whether a release tag is reachable from ``sha``, as ``last_release_tag`` asks of git.
+
+    The tags of the repository whose name ``TAG_MATCH`` takes are read page by page, and each is
+    compared with the commit, the highest release version first, until one is reachable from it:
+    a tag on the commit, or one that GitHub's comparison finds the commit ahead of or identical
+    with. A tag on a branch that the default branch never merged is not reachable (step 4 of
+    .github 0.6.0, .github#166).
+    """
+    what = "the tags of the repository"
+    tags: list[tuple[str, str]] = []
+    for page in range(1, MAX_PAGES + 1):
+        endpoint = f"repos/{repo}/tags?per_page={PAGE_SIZE}&page={page}"
+        data = _answer(what, ["api", endpoint], graphql=False, budget=budget)
+        if not isinstance(data, list):
+            raise _shape(what)
+        try:
+            for item in data:
+                if not isinstance(item, dict) or not isinstance(item.get("commit"), dict):
+                    raise ShapeError
+                name, tagged = _string(item.get("name")), _string(item["commit"].get("sha"))
+                if not SHA.fullmatch(tagged):
+                    raise ShapeError
+                if fnmatch.fnmatchcase(name, TAG_MATCH):
+                    tags.append((name, tagged))
+        except ShapeError as exc:
+            raise _shape(what) from exc
+        if len(data) < PAGE_SIZE:
+            break
+    else:
+        raise GateError(f"reading {what} failed: more than {MAX_PAGES} pages")
+    for name, tagged in sorted(tags, key=_tag_order, reverse=True):
+        if tagged == sha:
+            return True
+        what = f"the comparison of the tag {printable(name)} with the commit"
+        endpoint = f"repos/{repo}/compare/{tagged}...{sha}?per_page=1"
+        data = _answer(what, ["api", endpoint], graphql=False, budget=budget)
+        status = data.get("status") if isinstance(data, dict) else None
+        if not isinstance(status, str):
+            raise _shape(what)
+        if status in ("ahead", "identical"):
+            return True
+    return False
+
+
 def _listed_issues(numbers: Sequence[int]) -> str:
     """``#12``, ``#12 and #14``, ``#12, #14 and #15``."""
     named = [f"#{number}" for number in numbers]
@@ -4741,6 +4894,14 @@ def range_decision(
         return True, pr, f"{JUDGED} {milestone} of #{pr} has no open step."
     closed = closing_issues(repo, pull.number, budget)
     left = [step for step in steps if step not in closed]
+    if left and not release_tag_reachable(repo, sha, budget):
+        # Without a release tag every merged step is judged, each on its own change, so a
+        # package that never releases is judged whole (step 4 of .github 0.6.0, .github#166).
+        why = (
+            f"no release tag is reachable from {short}, so #{pr} is judged on its own change "
+            f"though {milestone} keeps the open {_steps(left)}"
+        )
+        return True, pr, f"{JUDGED} {why}."
     if left:
         why = f"{milestone} keeps the open {_steps(left)}, which #{pr} does not close"
         return False, pr, f"{NOT_JUDGED} {why}."
@@ -4762,7 +4923,9 @@ def range_gate(summary: str | None) -> int:
     PR, carries a milestone, and closes every open step of that milestone (``open_steps``,
     ``is_step``): GitHub closes the issues that a merged pull request closes seconds after the
     merge, so a step that the pull request closes counts as closed though the answer still shows
-    it open (``closing_issues``).
+    it open (``closing_issues``). Where it leaves a step open, it judges the range too where no
+    release tag is reachable from the commit (``release_tag_reachable``), each merge on its own
+    change (step 4 of .github 0.6.0, .github#166).
 
     A call of gh gets at most GATE_CALL_SECONDS and all of them together GATE_SECONDS
     (``Budget``). ``run`` is written last, after the sentence and ``pr``, so an error after the
@@ -4989,14 +5152,20 @@ def marked(finding: Mapping[str, object], whole: str = "the pull request") -> st
     return f" {words}" if words else ""
 
 
-def run_line(head: str, findings: Sequence[Mapping[str, object]]) -> str:
+def run_line(
+    head: str, findings: Sequence[Mapping[str, object]], *, from_first: bool = False
+) -> str:
     """The comment's hidden last line: this run's head and findings, which ``run_state`` reads.
 
     The JSON has ``<`` and ``>`` escaped, so no text ends the HTML comment early (.github#95).
     A finding carries its quote where it has one (step 6 of .github 0.5.0), and one without a
-    quote is written as before that step, with its five keys alone.
+    quote is written as before that step, with its five keys alone. A run that judged every
+    commit from the first one says so (``FROM_FIRST``, step 4 of .github 0.6.0); any other run's
+    line is written as before that step.
     """
-    run = {"head": head, "findings": [finding_fields(f) for f in findings]}
+    run: dict[str, object] = {"head": head, "findings": [finding_fields(f) for f in findings]}
+    if from_first:
+        run[FROM_FIRST] = True
     text = json.dumps(run, ensure_ascii=True, separators=(",", ":"))
     text = text.replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<!-- conventions-run: {text} -->"
@@ -5030,6 +5199,10 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     file concerns the range; ``head`` is then the judged commit. Where the
     verdict file says what the run built on (``built``, step 4 of .github 0.5.0), a line after
     ``Judged:`` names the run and the commit it built on, or says that it built on none and why.
+    ``Judged:`` names the commits judged: a range without a tag its first parent, one pull
+    request's change, and a first release its first commit (``root``), whose hidden line then says
+    that the run judged every commit from it (step 4 of .github 0.6.0). The line after it says
+    "the whole range" only where the run judged one: on one pull request's change it says so.
     """
     commit = f"https://github.com/{repo}/commit/{head}"
     findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
@@ -5044,28 +5217,45 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     judged = result.get("range") if isinstance(result.get("range"), dict) else {}
     documents = result.get("documents") if isinstance(result.get("documents"), list) else None
     whole = "the pull request"
+    # The commits it judged, named, and no "whole range" where it judged one pull request's
+    # change (step 4 of .github 0.6.0): ``root`` is a first release's first commit.
+    root = judged.get("root")
+    root = root if isinstance(root, str) and SHA.fullmatch(root) else None
+    none_line, unread_line = NONE_LINE, UNREAD_LINE
     if judged.get("kind") == RANGE_KIND:
         whole = "the range"
+        since = judged.get("since")
         if judged.get("tag"):
             what = (
                 f"the commits from `{_plain(judged['tag'])}` to this commit, before their release"
             )
-        elif judged.get("since"):
+        elif isinstance(since, str) and SHA.fullmatch(since):
             what = (
-                "what this commit changed against its first parent, since no release tag is "
-                "reachable from it"
+                f"what this commit changed against its first parent https://github.com/{repo}/"
+                f"commit/{since}, one pull request's change where a merge made it, since no "
+                "release tag is reachable from it"
             )
+            none_line = unread_line = UNTAGGED_LINE
         else:
             what = (
                 "what this commit changed, since no release tag is reachable from it and it has "
                 "no parent"
             )
+            none_line = unread_line = PARENTLESS_LINE
     elif judged.get("release") and judged.get("tag"):
         what = f"the release's range from `{_plain(judged['tag'])}` to the head"
+    elif judged.get("release") and root is not None:
+        what = (
+            f"every commit from the first commit https://github.com/{repo}/commit/{root} to the "
+            "head, the whole tree that the first release ships, since no release tag is reachable "
+            "from the base"
+        )
+        none_line = unread_line = FIRST_NONE_LINE
     elif judged.get("release"):
         what = "the pull request's own diff, since no release tag is reachable from the base"
     else:
         what = "the pull request's own diff"
+        none_line, unread_line = PULL_NONE_LINE, PULL_UNREAD_LINE
     built_line = None
     if "built" in judged:
         # What the run built on (step 4 of .github 0.5.0), from a verdict file that says it.
@@ -5077,7 +5267,7 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             verdict_word = "ready" if built.get("ready") is True else "not ready"
             built_line = BUILT_LINE.format(run=run_named(built), commit=at, verdict=verdict_word)
         else:
-            built_line = UNREAD_LINE if judged.get("unread") else NONE_LINE
+            built_line = unread_line if judged.get("unread") else none_line
     against = ""
     if documents is not None:
         against = f", against {_counted(len(documents), 'document')} of `README.md` on `main`"
@@ -5124,7 +5314,8 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             for finding in items:
                 number += 1
                 lines.append(f"{number}. {_described(finding, whole)} {became(finding)}")
-    lines += ["", run_line(head, findings)]
+    from_first = root is not None and whole == "the pull request" and bool(judged.get("release"))
+    lines += ["", run_line(head, findings, from_first=from_first)]
     return redact("\n".join(lines) + "\n"), ready
 
 
