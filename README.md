@@ -113,7 +113,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
   judges. A push or an edit that follows within that minute, as an edit
   of the description often follows a push by seconds, cancels the run before it made a model call,
   and the run that judges reads the pull request as it then stands
-  (https://github.com/xippios/.github/issues/147).
+  (https://github.com/xippios/.github/issues/147). The run of an edit therefore compares the pull
+  request with what the comment of the run before records, never with its own event alone (an
+  edit, below).
   - **The events**: the job `gate` runs on a pull request's opening, push, reopening and edit
     alone, the event `pull_request` with the types `opened`, `synchronize`, `reopened` and
     `edited`, and is skipped, and the job `conventions` with it, on any other event of its
@@ -143,7 +145,9 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     since one condition cannot tell a job not yet queued from a running one; GitHub queues that
     job as its need ends, so the window is that moment alone. A cancel that reaches the review
     once it runs cancels it, and no review goes on after a cancel. A caller runs on no label, so
-    a label set after the opening counts from the next push or edit.
+    a label set after the opening counts from the next push or edit, whose run judges as the run
+    of a push does where the label made the pull request a release's or no longer one (an edit,
+    below).
   - **The mode**: the caller's variable `WORKFLOW_CONVENTIONS_MODE`, read from the calling
     repository, where a repository variable overrides the organization's by GitHub's
     precedence, and read without case by the condition and the Gate alike, so `All` is `all`.
@@ -271,7 +275,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     `dependabot[bot]`) ends the job `gate` green with the notice "conventions: Dependabot PR,
     reviewed by `ci` only", since Dependabot runs get no Actions secrets. A pull request the
     condition admits and the mode does not review ends it green with its notice. Either way
-    the check `conventions / conventions` reports as skipped. A pull request
+    the check `conventions / conventions` reports as skipped. A merged pull request gets no
+    review: it ends the job `gate` green with its notice, that an edit after its merge judges
+    nothing, read from `pull_request.merged` of the event's file, and its check reports as
+    skipped too, since after
+    the merge the check's last comment on it may be the range's, which the review would otherwise
+    take for its own run before and rewrite (https://github.com/xippios/.github/issues/140). A
+    pull request
     opened or updated by any other GitHub App (a login ending in `[bot]`) gets no review and
     fails by design, with
     "conventions: a pull request opened or updated by a GitHub App gets no review", as the
@@ -403,6 +413,52 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     judged again; a run that builds on none gets the instructions and the first message it got
     before. The job summary says which of the three the run did, and the comment says it on its
     line `Built on:` after `Judged:`, naming the run and the commit it built on.
+  - **An edit** (https://github.com/xippios/.github/issues/140): a run that an edit starts
+    reads what the edit changed from its event, `changes` of the file that
+    `GITHUB_EVENT_PATH` names: the title, the description or the base, which the job summary
+    names. The trigger file already runs on `edited`, so no permission, input, secret or event
+    is added and a caller changes nothing. A newer edit or push cancels the run of the one before
+    it, so the event names the run's own edit alone, and what the run judges follows from what
+    the run before judged: the comment's hidden line records what the run judged, the base's
+    commit, whether the pull request was a release and the version it ships, and digests of the
+    title and of the description, and a run on a range records none. Where the check's last
+    comment gives a verdict on the very head, by its hidden line and its lead, and records the
+    base, the kind of pull request and the version that the pull request now has, the run judges
+    the description alone against the documents, the title with it where the title is not the
+    one judged on a pull request that is no release. Its material is the pull request's `pr.json`, the documents and the findings of
+    the run before, with no diff, no log, no lines and no checks, and the judge's instructions
+    say so after a pull request's, with a first message and tools of their own. A finding of
+    that review concerns the description and names no file. Each finding of the run before gets
+    its state, or `kept` where the edit did not touch what it names, and a finding that names a
+    file is always kept, since it is on the range: a kept finding stands as that run gave it,
+    blocking where it blocked, after the description's own findings. A finding on the description that
+    the edit removed is `fixed`, and one that blocked stops blocking as on every run. Where the
+    description is the one judged too, and on a pull request that is no release the title, the
+    run makes no model call, the verdict stands and the comment stays: the Verdict step decides
+    the check by the verdict that the comment gives on the head, says so in the job summary and
+    posts nothing. An edit that changed neither the title, the description nor the base, as GitHub
+    may send one, is judged the same way, and so is the edit of the title alone of a release pull
+    request. Where no comment gives a verdict on the head, its hidden line records nothing of what
+    its run judged, the base is not the one judged, the pull request is a release where the run
+    before judged none or the reverse, by its title or by the label `release`, or the version of
+    the release is not the one judged, which sets where its range starts (the range, above), the
+    run judges as the run of a push does. So does the run after an edit whose own run a newer
+    edit canceled, where the base it changed is not the one judged, and the run after a canceled
+    edit of the description judges the description whatever its own edit changed. The job summary
+    says which of these the run did and why. A description's run keeps a finding that names a
+    file whatever the opener decided on it, so the next run that judges the range reads a decision
+    on a finding that names a file, a push's or an edit's that judges as a push does, and a
+    description's run reads a decision on a finding of the description. The comment of a description's run says on its line
+    `Judged:` that it judged the description alone and after which edit, and on a line `Kept:`
+    how many findings of the run before it kept; each kept finding ends in "Kept from the run
+    before.", and under the run before it reads "Kept: finding N above.". The hidden line holds
+    the description's findings and the kept ones alike, so a later run reads them as the run
+    before on this head, and the run of a first release that judged its whole package stays one
+    that a later push builds on. A kept finding shows the quote that its document still holds,
+    and no mark and no answers of its fixed test, which the hidden line does not carry. A comment
+    of every form before the record reads as before for the run of a push, and the run of an edit
+    after it judges as a push does; one whose hidden line does not read gives no verdict on the
+    head.
   - **The quote** (https://github.com/xippios/.github/issues/116): a finding blocks only where
     it quotes the sentence of the document that the change breaks. Each finding carries that
     sentence word for word in `quote`, and a blocking finding needs it. The script checks it
@@ -910,7 +966,8 @@ trigger files `spelling.yml` and `adr-index.yml` below run on the first three ty
 trigger file `conventions.yml` on all four. A caller runs on no label (C57):
 GitHub starts a workflow on a label of any name and reports a head's checks from its newest
 run, so the run of a label could stand for the head. A label set
-after the opening, `release` among them, counts from the next push or edit. The jobs of a
+after the opening, `release` among them, counts from the next push or edit, whose run judges as
+the run of a push does where the label changed the kind of pull request. The jobs of a
 `gates.yml` or an `organization.yml` carry no `if:`, so each run reports every check: the
 review's gate decides in its own condition, under `conventions.yml` above, and the check
 `conventions / conventions` reports skipped and passing on a pull request that condition skips
@@ -1086,12 +1143,23 @@ run on the open pull request was told. It then
 prints the summary line and the findings, each with the document it goes
 against. A README that links no documents ends it there, green, as in the workflow. It reads
 the run before from the check's last comment as the workflow does, since that comment is the
-workflow token's whatever `gh`'s login, and posts nothing. `--earlier <file>` takes the verdict
+workflow token's whatever `gh`'s login, and posts nothing. A dry run of a merged pull request
+without `--earlier` reads no run before, since the check's last comment on it may be the range's,
+which the run on its merge commit wrote and which the Gate never reads, as it skips a merged pull
+request; the dry run says so. `--earlier <file>` takes the verdict
 file that an earlier dry run wrote with `--out`, which names the pull request and the head
 that run judged, and stands for the check's comment, so a dry run judges as a later run before
 any comment carries the hidden line. It refuses, before any clone, the file of a run that
 returned no verdict and that of another pull request. It prints the states, the marks and the tests as the comment shows them, after the
-findings. Both forms below look for the judged commit to build on as the workflow does: each
+findings. `--edited body` or `--edited title`, or both, plays an edit of the pull request that
+changed them, which the run of that edit judges as it would (an edit, under `conventions.yml`
+above): with `--earlier` on the head that the pull request now has, an edit of the description
+judges the description alone in one short call, and an edit of the title alone of a release pull
+request makes no call and prints the verdict that stands. It takes the run before as one that
+judged the base, the kind and the version that the pull request now has, and another title or
+description where it plays an edit of it. Where the edit it plays judges as a push does, as where `--earlier` names
+another head, the dry run says so and stops before the judge, exit status 2, since a dry run
+without `--edited` is that review. Both forms below look for the judged commit to build on as the workflow does: each
 reads the runs before with gh's login and prints which judged commit it builds on, or that it
 builds on none and why, before the review starts. It needs
 `gh` signed in, whose login stands for the workflow's token, and a `DOCUMENTS_READ_TOKEN` in the
