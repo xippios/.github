@@ -258,6 +258,37 @@ def test_a_finding_of_the_run_built_on_gets_its_state_again_after_a_rebase(
     )
 
 
+def test_a_finding_that_the_own_run_carried_in_its_own_words_is_stated_once(
+    tmp_path: Path, gh, actions: dict[str, Path]
+) -> None:
+    """The pull request's own run before judged this very head, built on the run on the range at
+    `m3` and carried its finding in its own words; the run on the same head again builds on `m3`
+    and hands over the own run's findings alone, so the finding gets one state, not two. The
+    hand-over held before fix round 1 of #205, which keeps it on the own run's head and says so
+    in the job summary."""
+    ws, shas = make_release(tmp_path)
+    reworded = {**TWO, "text": "The second step still departs, in the words of the own run."}
+    own = own_body(shas["head"], [reworded], answered=shas["m3"])
+    gh(
+        answers(
+            judged(shas["m3"], 13, "not ready", [TWO, NOTE]), view=pull_request([pr_comment(own)])
+        )
+    )
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    meta = meta_of(ws)
+    assert (meta["built"]["commit"], meta["built"]["by"]) == (shas["m3"], "range")
+    assert meta["answered"] == shas["m3"]
+    earlier = earlier_of(ws)
+    assert earlier["head"] == shas["head"]
+    assert [finding["text"] for finding in earlier["findings"]] == [reworded["text"]]
+    assert all("judged" not in finding for finding in earlier["findings"])
+    assert any(
+        "this pull request's run before built on the same commit, on this head or one below it"
+        in line
+        for line in actions["summary"].read_text().splitlines()
+    )
+
+
 def test_the_commit_answered_passes_from_run_to_run(tmp_path: Path, gh, actions) -> None:
     """A run built on its own run before answers what that run answered."""
     ws, shas = make_release(tmp_path, rounds=2)
