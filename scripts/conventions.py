@@ -361,6 +361,19 @@ TEST_LINE = (
 # What became of a finding of the run before (.github#95): the head no longer holds what it
 # names, a decision of the opener answers it, or it stands.
 STATES = ("fixed", "decided", "open")
+# An edit of the pull request (step 6 of .github 0.6.0): what it changed, read from `changes` of
+# the event's file, by the names GitHub gives them. Where the check's comment gives a verdict on
+# the very head, an edit of the title alone on a release pull request lets that verdict stand
+# (``STANDS``), and another edit judges the description alone (``DESCRIPTION``), where a finding
+# of the run before that the edit did not touch is ``KEPT`` as that run gave it.
+EVENT_PATH_ENV = "GITHUB_EVENT_PATH"
+EDITS = ("title", "body", "base")
+EDIT_NAMES = {"title": "the title", "body": "the description", "base": "the base"}
+EDIT = "edit"
+STANDS = "stands"
+DESCRIPTION = "description"
+KEPT = "kept"
+DESCRIPTION_STATES = (*STATES, KEPT)
 # The check's comment (docs/style/reviews.md#conventions-check), as the Verdict step finds the
 # comment it edits: the workflow token's, which gh names `github-actions`, opening with the
 # marker of the style.
@@ -706,6 +719,40 @@ tools, then call `submit_verdict`."""
 BUILT_EARLIER_MESSAGE = """\
  {runs} gave {count}: `{review}/earlier.json` holds them, numbered from 1, with the opener's \
 decisions on the pull request. Give each of them its state in `earlier`."""
+
+# A review of the description alone, after an edit at the head that the run before judged (step 6
+# of .github 0.6.0): its instructions are those above with this paragraph after them, its first
+# message and its tools its own, so the texts of every other review stay word for word as they are.
+DESCRIPTION_INSTRUCTIONS = """
+This review judges the description alone, after an edit of the pull request that the first
+message names. The run before judged this very head, its range, its description and its checks:
+nothing of the range or of the checks is judged again, and `{review}` holds no diff, no log and
+no checks, so item 1 does not apply. Judge the title and the body in `{review}/pr.json` as item 3
+says, reading the head's files in the working directory where the description speaks of them. A
+finding of this review concerns the description: its `file` is empty and its `line` null, and
+`written` of item 2 answers whether the description itself breaks the rule. Give each finding of
+the run before in `{review}/earlier.json` its state as item 5 says, or `kept` where the edit did
+not touch what it names: a finding that names a file is on the range and is always `kept`, and so
+is one on a commit or on the checks. A kept finding stands as the run before gave it, blocking
+where it blocked: do not give it again as a finding of this review, and its `finding` is null. A
+finding on the description that the edit removed is `fixed`.
+"""
+
+DESCRIPTION_MESSAGE = """\
+Review the description of {subject} {repo}#{pr}: base {base}, head {head}.{version} An edit \
+changed {edited} at the head that the run before judged, and the range up to it is not judged \
+again.{earlier} Its material is under `{review}/`, the {documents} under `{review}/documents/`. \
+Read what you need with the tools, then call `submit_verdict`."""
+
+DESCRIPTION_EARLIER_MESSAGE = """\
+ The run before gave {count}: `{review}/earlier.json` holds them, numbered from 1, with the \
+opener's decisions on the pull request. Give each of them its state in `earlier`."""
+
+DESCRIPTION_FILE = "Empty: a finding of this review concerns the description and names no file."
+KEPT_STATE = (
+    "`kept` where the edit did not touch what the finding names, which then stands as the run "
+    "before gave it; always `kept` for a finding that names a file."
+)
 
 # The run on a range (step 3.1 of .github 0.5.0): its material says so in `meta.json`, and the
 # judge gets instructions, a first message and tools of their own, so those of a pull request
@@ -1081,6 +1128,23 @@ def _range_tools() -> list[dict[str, object]]:
 
 
 RANGE_TOOLS = _range_tools()
+
+
+def _description_tools() -> list[dict[str, object]]:
+    """The tools of a review of the description alone (step 6 of .github 0.6.0).
+
+    A pull request's, a finding naming no file, and ``kept`` among the states of the findings of
+    the run before.
+    """
+    tools = json.loads(json.dumps(TOOLS))
+    schema = tools[-1]["input_schema"]["properties"]
+    schema["findings"]["items"]["properties"]["file"]["description"] = DESCRIPTION_FILE
+    entry = schema["earlier"]["items"]["properties"]
+    entry["state"] = {"type": "string", "enum": list(DESCRIPTION_STATES), "description": KEPT_STATE}
+    return tools
+
+
+DESCRIPTION_TOOLS = _description_tools()
 
 
 class PrepareError(RuntimeError):
@@ -2398,6 +2462,136 @@ def write_earlier(
     (review / CHANGED_FILE).write_text(json.dumps(compared, indent=2) + "\n", encoding="utf-8")
 
 
+@dataclass(frozen=True)
+class Edit:
+    """What an edit of the pull request changed, as its event says (step 6 of .github 0.6.0).
+
+    ``changed`` names what of ``EDITS`` it changed, in their order; ``title_before`` is the title
+    before it, where it changed the title and the event gives the title before, else None;
+    ``labeled`` says whether the pull request carries the label ``release``, which no edit changes.
+    """
+
+    changed: tuple[str, ...]
+    title_before: str | None = None
+    labeled: bool = False
+
+
+def event_payload(path: str | None) -> dict[str, object]:
+    """The event of the job, from the file that ``path`` names; empty where none reads."""
+    if not path:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def edit_of(event: Mapping[str, object]) -> Edit | None:
+    """What the pull request's edit changed, from ``changes`` of its event; None for no edit."""
+    pull = event.get("pull_request")
+    if event.get("action") != "edited" or not isinstance(pull, dict):
+        return None
+    changes = event.get("changes")
+    changes = changes if isinstance(changes, dict) else {}
+    title = changes.get("title")
+    before = title.get("from") if isinstance(title, dict) else None
+    labels = pull.get("labels")
+    names = [
+        label.get("name")
+        for label in (labels if isinstance(labels, list) else [])
+        if isinstance(label, dict)
+    ]
+    return Edit(
+        tuple(name for name in EDITS if name in changes),
+        before if isinstance(before, str) else None,
+        is_release_label([name for name in names if isinstance(name, str)]),
+    )
+
+
+def edited_words(changed: Sequence[str]) -> str:
+    """The words of an edit that changed ``changed``, as "an edit of the title"."""
+    names = [EDIT_NAMES[name] for name in changed if name in EDIT_NAMES]
+    if not names:
+        return "an edit that changed neither the title, the description nor the base"
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"an edit of {joined}"
+
+
+def edit_case(
+    edit: Edit, run: EarlierRun | None, head: str, release: bool, title: str
+) -> tuple[str | None, str]:
+    """How the run that ``edit`` starts judges, and the job summary's line that says so.
+
+    ``run`` is the run before, as the check's comment gives it. Where it gave a verdict on
+    ``head`` and the base did not change: ``STANDS`` where the title alone changed on a release
+    pull request before and after, or nothing the review reads changed, and ``DESCRIPTION``
+    otherwise. None, as the run of a push judges, where the base changed, no comment gives a
+    verdict on the head, or the title makes or unmakes a release pull request or changes the
+    version of the release, which sets where its range starts (step 5 of .github 0.6.0). A title
+    before that the event does not give is read as one of the same kind and version.
+    """
+    edited = edited_words(edit.changed)
+    push = f"conventions: {edited}, which the review judges as a push does: "
+    if "base" in edit.changed:
+        return None, push + "the base changed"
+    if run is None or run.head != head or run.ready is None:
+        return None, push + "no comment of the check gives a verdict on this head"
+    before = edit.title_before
+    if before is not None and (edit.labeled or is_release_title(before)) != release:
+        return None, push + "the title makes or unmakes a release pull request"
+    if release and before is not None and release_version(before) != release_version(title):
+        return None, push + (
+            "the title changes the version of the release, which sets where its range starts"
+        )
+    verdict = "ready" if run.ready else "not ready"
+    if "body" not in edit.changed and (release or not edit.changed):
+        kind = ", on a release pull request before and after" if release else ""
+        return STANDS, (
+            f"conventions: {edited} at the head that the run before judged{kind}: no review, and "
+            f"that run's verdict, {verdict}, stands"
+        )
+    return DESCRIPTION, (
+        f"conventions: {edited} at the head that the run before judged: the review judges the "
+        "description alone, and the findings of that run that the edit did not touch stand as it "
+        "gave them"
+    )
+
+
+def prepare_edit(
+    case: str,
+    edit: Edit,
+    run: EarlierRun,
+    meta: dict[str, object],
+    workspace: Path,
+    pr_json: bytes,
+    summary: str | None,
+) -> int:
+    """The material of a run that an edit starts and that judges less than a push (step 6).
+
+    ``meta`` holds the pull request's coordinates. ``STANDS``: ``meta.json`` alone, with the
+    verdict and the findings of ``run``, the run before on this head, which the review gives
+    back with no model call; it returns 1, a verdict to give. ``DESCRIPTION``: the description,
+    the documents and the findings of ``run``, each to get its state, and no diff, no log, no
+    lines and no checks; it returns the count of the documents.
+    """
+    meta = {**meta, EDIT: {"case": case, "changed": list(edit.changed), FROM_FIRST: run.from_first}}
+    review, repo, head = workspace / REVIEW_DIR, str(meta["repo"]), str(meta["head"])
+    if case == STANDS:
+        meta[EDIT]["verdict"] = "ready" if run.ready else "not ready"
+        meta[EDIT]["findings"] = [finding_fields(finding) for finding in run.findings]
+        (review / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        _output("review", "true")
+        return 1
+    (review / "pr.json").write_bytes(pr_json)
+    (review / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    count = write_documents(workspace, str(meta["main"]), repo, review, summary, head)
+    if count:
+        write_earlier(workspace, repo, review, pr_json, head, summary, runs=[run])
+    _output("review", "true" if count else "false")
+    return count
+
+
 def prepare(
     repo: str,
     pr: int,
@@ -2409,16 +2603,40 @@ def prepare(
     release: bool = False,
     summary: str | None = None,
     earlier: EarlierRun | None = None,
+    edit: Edit | None = None,
 ) -> int:
     """Write the review material to ``workspace/.review``; PrepareError when it cannot.
 
     Returns how many documents the README links; the step output ``review`` says whether
-    there is anything to judge.
+    there is anything to judge. ``edit`` is what the edit that started the run changed, where an
+    edit started it: its run may let the verdict stand or judge the description alone
+    (``prepare_edit``, step 6 of .github 0.6.0).
     """
     review = _fresh_review(workspace)
     since: str | None = base
     tag, root, package, package_unread = None, None, None, None
     pr_json = _checked(["gh", "pr", "view", str(pr), "--repo", repo, "--json", PR_FIELDS])
+    if edit is not None:
+        run = earlier if earlier is not None else _own_run(pr_json)
+        title = _pr_title(pr_json)
+        case, why = edit_case(edit, run, head, release, title)
+        _notice(why, summary)
+        if case is not None and run is not None:
+            coordinates = {
+                "repo": repo,
+                "pr": pr,
+                "base": base,
+                "head": head,
+                "main": main,
+                "release": release,
+                "since": base,
+                "tag": None,
+                "version": release_version(title) if release else None,
+                "built": None,
+                "unread": None,
+                "own": None,
+            }
+            return prepare_edit(case, edit, run, coordinates, workspace, pr_json, summary)
     version, source = None, ""
     if release:
         # The version it ships, before the tag: the last release tag is the highest below it
@@ -3186,14 +3404,17 @@ def quote_test_problem(finding: Mapping[str, object]) -> str | None:
     )
 
 
-def earlier_problem(args: Mapping[str, object], earlier: EarlierRun | None) -> str | None:
+def earlier_problem(
+    args: Mapping[str, object], earlier: EarlierRun | None, states: Sequence[str] = STATES
+) -> str | None:
     """Why the states ``args`` give the findings of the run before are not valid, or None.
 
-    Each finding of the run before gets exactly one state, ``fixed``, ``decided`` or ``open``
-    (.github#95), and an open one names the finding of this review that carries it. Where the
-    first message names no run before, ``earlier`` is empty or left out. ``decided`` needs a
-    decision of the opener, and on a finding that blocked the judge's reason why no written rule
-    is broken: the judged party does not switch a required check off by a comment.
+    Each finding of the run before gets exactly one state of ``states``, ``fixed``, ``decided``
+    or ``open`` (.github#95), and ``kept`` too where the review judges the description alone
+    (step 6 of .github 0.6.0), and an open one names the finding of this review that carries it.
+    Where the first message names no run before, ``earlier`` is empty or left out. ``decided``
+    needs a decision of the opener, and on a finding that blocked the judge's reason why no
+    written rule is broken: the judged party does not switch a required check off by a comment.
     """
     entries = args.get("earlier", [])
     if not isinstance(entries, list):
@@ -3212,8 +3433,8 @@ def earlier_problem(args: Mapping[str, object], earlier: EarlierRun | None) -> s
         )
         if isinstance(number, bool) or not isinstance(number, int):
             return "number must be an integer"
-        if state not in STATES:
-            return "state must be fixed, decided or open"
+        if state not in states:
+            return f"state must be {', '.join(states[:-1])} or {states[-1]}"
         if not isinstance(reason, str):
             return "reason must be a string"
         if state == "open":
@@ -3253,6 +3474,26 @@ def earlier_problem(args: Mapping[str, object], earlier: EarlierRun | None) -> s
             return (
                 "an open one gives a reason only against a decision of the opener, and the "
                 "pull request holds none"
+            )
+    return None
+
+
+def description_problem(args: Mapping[str, object], earlier: EarlierRun | None) -> str | None:
+    """Why a verdict on the description alone judges more than the description, or None.
+
+    ``args`` passed ``earlier_problem``. A finding of the review names no file, and a finding of
+    the run before that names a file is on the range, which the edit did not touch: it is kept as
+    that run gave it (step 6 of .github 0.6.0).
+    """
+    findings = args["findings"] if isinstance(args["findings"], list) else []
+    if any(str(finding.get("file") or "") for finding in findings):
+        return "a finding of the description names no file"
+    entries = args.get("earlier") or []
+    for entry in entries if earlier is not None and isinstance(entries, list) else []:
+        given = earlier.findings[entry["number"] - 1] if earlier is not None else {}
+        if str(given.get("file") or "") and entry["state"] != KEPT:
+            return (
+                "a finding of the run before that names a file is on the range: its state is kept"
             )
     return None
 
@@ -3393,6 +3634,9 @@ def became(finding: Mapping[str, object]) -> str:
     )
     if state == "fixed":
         return "Fixed."
+    if state == KEPT:
+        kept = isinstance(carried, int) and not isinstance(carried, bool)
+        return f"Kept: finding {carried} above." if kept else "Kept."
     if state == "decided":
         return f"Decided by the opener: {reason}" if reason else "Decided by the opener."
     words = "Open."
@@ -3837,6 +4081,10 @@ class Material:
     # pull request's own diff (fix round 1 of #200). None on any other review.
     package: dict[str, object] | None = None
     package_unread: str | None = None
+    # What the edit that started the run changed, where the review judges the description alone
+    # after it (step 6 of .github 0.6.0): its case, what it changed and whether the run before
+    # judged a first release's whole package; None on any other review.
+    edit: dict[str, object] | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -3858,8 +4106,16 @@ def load_material(workspace: Path, review: Path) -> Material:
         main = str(meta.get("main") or "main")
         version, own, root = meta.get("version"), meta.get("own"), meta.get("root")
         package, package_unread = meta.get("package"), meta.get("package_unread")
+        edit = meta.get(EDIT)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
+    if edit is not None and not (
+        isinstance(edit, dict)
+        and edit.get("case") == DESCRIPTION
+        and isinstance(edit.get("changed"), list)
+        and all(name in EDITS for name in edit["changed"])
+    ):
+        raise PrepareError(f"{review_label}/meta.json names no edit whose description is judged")
     if not (isinstance(repo, str) and REPO_NAME.fullmatch(repo) and isinstance(pr, int)):
         raise PrepareError(f"{review_label}/meta.json names no pull request")
     # A first release names its first commit, and its range starts there where it builds on no
@@ -3916,6 +4172,13 @@ def load_material(workspace: Path, review: Path) -> Material:
         root=root,
         package=package,
         package_unread=package_unread,
+        edit=None
+        if edit is None
+        else {
+            "case": DESCRIPTION,
+            "changed": edit["changed"],
+            FROM_FIRST: edit.get(FROM_FIRST) is True,
+        },
     )
 
 
@@ -4123,6 +4386,9 @@ def system_prompt(material: Material, max_turns: int) -> list[dict[str, object]]
     if material.built is not None:
         # A review that builds on an earlier run (step 4); one that builds on none is as before.
         template += RANGE_BUILT_INSTRUCTIONS if material.is_range else BUILT_INSTRUCTIONS
+    if material.edit is not None:
+        # A review of the description alone (step 6 of .github 0.6.0).
+        template += DESCRIPTION_INSTRUCTIONS
     instructions = template.format(review=material.review_label, max_turns=max_turns)
     blocks: list[dict[str, object]] = [{"type": "text", "text": instructions}]
     for label, source, text in material.documents:
@@ -4138,6 +4404,8 @@ def first_message(material: Material) -> dict[str, object]:
     if material.is_range:
         return range_message(material)
     count = len(material.documents)
+    if material.edit is not None:
+        return description_message(material)
     if material.built is not None:
         return _built_message(material, BUILT_MESSAGE, BUILT_EARLIER_MESSAGE)
     template = FIRST_MESSAGE
@@ -4171,6 +4439,40 @@ def first_message(material: Material) -> dict[str, object]:
             count=f"{found} finding{'' if found == 1 else 's'}",
             review=material.review_label,
         )
+    return {"role": "user", "content": text}
+
+
+def description_message(material: Material) -> dict[str, object]:
+    """The request to review the description alone, after an edit (step 6 of .github 0.6.0).
+
+    It names what the edit changed, that the run before judged the head, and the findings of
+    that run, each to get its state.
+    """
+    edit = material.edit or {}
+    count = len(material.documents)
+    earlier = ""
+    if material.earlier is not None and material.earlier.findings:
+        found = len(material.earlier.findings)
+        earlier = DESCRIPTION_EARLIER_MESSAGE.format(
+            count=f"{found} finding{'' if found == 1 else 's'}", review=material.review_label
+        )
+    elif material.earlier is not None:
+        earlier = " The run before gave no findings."
+    changed = edit.get("changed")
+    text = DESCRIPTION_MESSAGE.format(
+        subject="the release pull request" if material.release else "pull request",
+        repo=material.repo,
+        pr=material.pr,
+        base=material.base,
+        head=material.head,
+        version=f" It releases version {material.version}." if material.version else "",
+        edited=edited_words(changed if isinstance(changed, list) else []).removeprefix(
+            "an edit of "
+        ),
+        earlier=earlier,
+        review=material.review_label,
+        documents=f"{count} document{'s' if count != 1 else ''}",
+    )
     return {"role": "user", "content": text}
 
 
@@ -4439,7 +4741,11 @@ def _loop(
             model=model,
             max_tokens=MAX_TOKENS,
             system=system,
-            tools=RANGE_TOOLS if material.is_range else TOOLS,
+            tools=RANGE_TOOLS
+            if material.is_range
+            else DESCRIPTION_TOOLS
+            if material.edit is not None
+            else TOOLS,
             messages=messages,
             output_config={"effort": effort},
             cache_control={"type": "ephemeral"},
@@ -4487,7 +4793,10 @@ def _loop(
                 if problem is None:
                     # The fixed test sets each blocking before the rules that read it (step 3).
                     given = tested(call.input, material, sandbox)
-                    problem = earlier_problem(given, material.earlier)
+                    states = STATES if material.edit is None else DESCRIPTION_STATES
+                    problem = earlier_problem(given, material.earlier, states)
+                if problem is None and material.edit is not None:
+                    problem = description_problem(given, material.earlier)
                 if problem is None:
                     unquoted = unquoted_findings(given["findings"], material.documents)
                     if unquoted and not asked:
@@ -4574,7 +4883,9 @@ def accept(
     block, marked with why (.github#116), but where it carries as open a finding of the run
     before that blocked: that one keeps blocking, marked too (fix round 1 of #148). The verdict
     is ``not ready`` exactly where a finding blocks then, and ``ready`` where none does,
-    whatever the judge gave, asked again or not.
+    whatever the judge gave, asked again or not. A review of the description alone keeps each
+    finding of the run before whose state is ``kept``, after the judge's own, as that run gave it
+    (step 6 of .github 0.6.0).
     """
     findings = args["findings"] if isinstance(args["findings"], list) else []
     kept = carriers(args, material.earlier)
@@ -4584,6 +4895,19 @@ def accept(
         else dict(finding)
         for number, finding in enumerate(findings, 1)
     ]
+    entries = args.get("earlier") or []
+    entries = entries if isinstance(entries, list) else []
+    if material.edit is not None and material.earlier is not None:
+        # A finding that the edit did not touch stands as the run before gave it, after the
+        # description's own, and its state names its place (step 6 of .github 0.6.0).
+        placed = []
+        for entry in sorted(entries, key=lambda item: item["number"]):
+            if entry["state"] == KEPT:
+                given = material.earlier.findings[entry["number"] - 1]
+                outcome.findings.append({**given, KEPT: True})
+                entry = {**entry, "finding": len(outcome.findings)}
+            placed.append(entry)
+        entries = placed
     # The quote of every other finding is checked by the same rule; one that does not stand is
     # marked, shows as none, and changes nothing of its standing (fix round 2 of #148).
     for finding in outcome.findings:
@@ -4591,10 +4915,7 @@ def accept(
             finding[QUOTE_STANDS] = False
     blocked = any(finding["blocking"] for finding in outcome.findings)
     outcome.verdict = "not ready" if blocked else "ready"
-    entries = args.get("earlier") or []
-    outcome.earlier = earlier_outcome(
-        material.earlier, entries if isinstance(entries, list) else [], outcome.findings
-    )
+    outcome.earlier = earlier_outcome(material.earlier, entries, outcome.findings)
 
 
 def _own_checkout(workspace: Path) -> list[Path]:
@@ -4612,7 +4933,14 @@ def review(
     effort: str = EFFORT,
     max_turns: int = MAX_TURNS,
 ) -> Outcome:
-    """The review of the prepared material on the secret's keys; no verdict where it cannot run."""
+    """The review of the prepared material on the secret's keys; no verdict where it cannot run.
+
+    Where an edit lets the verdict of the run before stand, it is given back with no model call
+    and no key (``standing``, step 6 of .github 0.6.0).
+    """
+    stands = standing(review_dir, model, effort)
+    if stands is not None:
+        return stands
     keys = keys_of(os.environ.get(KEY_ENV))
     if not keys:
         return Outcome(model=model, effort=effort, reason=no_key())
@@ -4651,6 +4979,15 @@ def review(
         ),
         **built,
     }
+    if material.edit is not None:
+        # The description alone, at the head that the run before judged (step 6 of .github 0.6.0):
+        # it built on no commit, and its comment says what the edit changed.
+        outcome.range = {
+            "release": material.release,
+            "since": None,
+            "tag": None,
+            EDIT: dict(material.edit),
+        }
     outcome.repo, outcome.pr, outcome.head = material.repo, material.pr, material.head
     if material.is_range:
         # The Verdict step tells a range's comment by its kind; no pull request was judged.
@@ -4666,12 +5003,51 @@ def review(
     return outcome
 
 
+def standing(review: Path, model: str, effort: str) -> Outcome | None:
+    """The outcome of a run whose verdict stands after an edit; None for any other run.
+
+    The verdict and the findings of the run before on this head, which ``meta.json`` carries
+    where an edit of the title alone on a release pull request started the run (step 6 of
+    .github 0.6.0): no model call, and its ``range`` says that the verdict stands.
+    """
+    try:
+        meta = json.loads((review / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    edit = meta.get(EDIT) if isinstance(meta, dict) else None
+    if not isinstance(edit, dict) or edit.get("case") != STANDS:
+        return None
+    findings, verdict = edit.get("findings"), edit.get("verdict")
+    if (
+        verdict not in VERDICTS
+        or not isinstance(findings, list)
+        or any(finding_problem(finding) for finding in findings)
+    ):
+        return Outcome(model=model, effort=effort, reason="meta.json gives no verdict that stands")
+    outcome = Outcome(
+        model=model, effort=effort, verdict=str(verdict), findings=[dict(f) for f in findings]
+    )
+    outcome.range = {
+        "release": meta.get("release") is True,
+        "since": None,
+        "tag": None,
+        EDIT: {key: edit.get(key) for key in ("case", "changed", FROM_FIRST)},
+    }
+    outcome.repo, outcome.pr, outcome.head = meta.get("repo"), meta.get("pr"), meta.get("head")
+    return outcome
+
+
 # --- the gate and the verdict ------------------------------------------------------------
 
 MODES = ("release", "all")
 DEPENDABOT = "dependabot[bot]"
 NO_RESULT = "conventions: no verdict (the review wrote no result; see the Prepare and Review steps)"
 LAST_COMMENT = '[.comments[] | select(.viewerDidAuthor)] | last | .body // ""'
+# The Gate's sentence on a merged pull request, which an edit after the merge reaches (.github#140).
+MERGED = (
+    "conventions: a merged pull request gets no review: an edit after its merge judges nothing "
+    "(.github#140)"
+)
 # The Gate's sentence where the caller passed no key, which the job `range` says alike.
 EMPTY_KEY = (
     f"conventions: {KEY_ENV} is empty; the review cannot run. Share the organization secret "
@@ -4696,7 +5072,9 @@ def gate(summary: str | None) -> int:
     ``all`` in both; another value fails naming the two. A release PR is one labeled
     ``release`` or titled as ``is_release_title`` reads it, on any branch. Then, in order: a
     Dependabot pull request passes, reviewed by ``ci`` alone; one the mode does not review
-    passes with the notice; one a GitHub App opened or updated fails; with the key the review
+    passes with the notice; a merged pull request passes with its notice, since after the merge
+    the check's last comment may be the range's, which the review would take for its own run
+    before (.github#140); one a GitHub App opened or updated fails; with the key the review
     runs; a pull request from a fork, or one with the secret empty, fails naming why.
     """
     raw = os.environ.get("MODE", "")
@@ -4721,6 +5099,12 @@ def gate(summary: str | None) -> int:
             "on a PR labeled `release` or titled `<version> Release`",
             summary,
         )
+        _output("run", "false")
+        return 0
+    pull = event_payload(os.environ.get(EVENT_PATH_ENV)).get("pull_request")
+    if isinstance(pull, dict) and pull.get("merged") is True:
+        # After the merge the check's last comment may be the range's (.github#140).
+        _say(MERGED, summary)
         _output("run", "false")
         return 0
     if _app(author) or _app(actor):
@@ -5500,6 +5884,10 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     request's change, and a first release its first commit (``root``), whose hidden line then says
     that the run judged every commit from it (step 4 of .github 0.6.0). The line after it says
     "the whole range" only where the run judged one: on one pull request's change it says so.
+    A review of the description alone after an edit (``edit`` of its ``range``, step 6 of .github
+    0.6.0) says so on ``Judged:`` and how many findings it kept on a line ``Kept:``, and each kept
+    finding ends in its words; its hidden line says that the run judged a first release's whole
+    package where the run before did.
     """
     commit = f"https://github.com/{repo}/commit/{head}"
     findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
@@ -5526,7 +5914,14 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     package_unread = bool(judged.get("release")) and all(kind is None for kind in unread_kinds)
     package_unread = package_unread and isinstance(judged.get("package_unread"), str)
     none_line, unread_line = NONE_LINE, UNREAD_LINE
-    if judged.get("kind") == RANGE_KIND:
+    # A review of the description alone after an edit (step 6 of .github 0.6.0).
+    edit = judged.get(EDIT) if isinstance(judged.get(EDIT), dict) else None
+    edit = edit if edit is not None and edit.get("case") == DESCRIPTION else None
+    if edit is not None:
+        changed = edit.get("changed")
+        changed = changed if isinstance(changed, list) else []
+        what = f"the description alone, after {edited_words(changed)}"
+    elif judged.get("kind") == RANGE_KIND:
         whole = "the range"
         since = judged.get("since")
         if judged.get("tag"):
@@ -5592,11 +5987,23 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
     lines = [CHECK_MARKERS[0], lead, "", f"Judged: {what}{against}."]
     if built_line is not None:
         lines += ["", built_line]
+    kept = sum(1 for finding in findings if finding.get(KEPT) is True)
+    if edit is not None and kept:
+        them = "it" if kept == 1 else "them"
+        lines += [
+            "",
+            (
+                f"Kept: {_counted(kept)} of the run before on this head, which the edit did not "
+                f"touch, as that run gave {them}."
+            ),
+        ]
     if findings:
         lines.append("")
     for number, finding in enumerate(findings, 1):
         blocks = "yes" if finding.get("blocking") else "no"
         mark = marked(finding, whole)
+        if finding.get(KEPT) is True:
+            mark += " Kept from the run before."
         lines.append(f"{number}. {_described(finding, whole)} Blocks: {blocks}.{mark}")
         # Under it, within its item: the sentence it quotes, so a reader sees the rule that
         # blocks (step 6 of .github 0.5.0), or, where its quote does not stand, one line that says
@@ -5632,7 +6039,11 @@ def verdict_comment(result: Mapping[str, object], repo: str, head: str) -> tuple
             for finding in items:
                 number += 1
                 lines.append(f"{number}. {_described(finding, whole)} {became(finding)}")
-    from_first = whole == "the pull request" and judged_whole_package(judged)
+    # A description's run judged the head of the run before, and says what that run judged.
+    whole_package = judged_whole_package(judged) or (
+        edit is not None and edit.get(FROM_FIRST) is True
+    )
+    from_first = whole == "the pull request" and whole_package
     lines += ["", run_line(head, findings, from_first=from_first)]
     return redact("\n".join(lines) + "\n"), ready
 
@@ -5672,7 +6083,9 @@ def verdict(summary: str | None) -> int:
     created where the token wrote none; after another workflow's comment, or where the
     comments could not be read, a new one is posted, so another workflow's comment is never
     overwritten. A failed post leaves its reason, redacted, in the job summary and a warning
-    annotation (.github#40). It exits 0 on ``ready`` and 1 otherwise.
+    annotation (.github#40). A verdict that stands after an edit (step 6 of .github 0.6.0) posts
+    nothing: the comment of the run before on this head stays, and the job summary says so. It
+    exits 0 on ``ready`` and 1 otherwise.
     """
     pr, repo = os.environ["PR"], os.environ["REPO"]
     head = os.environ["HEAD_SHA"]
@@ -5686,6 +6099,22 @@ def verdict(summary: str | None) -> int:
         _append(summary, text)
         print(text)
         return 1
+    judged = result.get("range") if isinstance(result.get("range"), dict) else {}
+    edit = judged.get(EDIT)
+    if isinstance(edit, dict) and edit.get("case") == STANDS:
+        # The verdict of the run before stands after an edit, and so does its comment (step 6 of
+        # .github 0.6.0): this run judged nothing it could add.
+        findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
+        ready = result.get("verdict") == "ready" and not any(f.get("blocking") for f in findings)
+        changed = edit.get("changed")
+        line = (
+            f"conventions: the verdict of the run before on this head, "
+            f"{'ready' if ready else 'not ready'}, stands after "
+            f"{edited_words(changed if isinstance(changed, list) else [])}, and its comment stays"
+        )
+        _append(summary, line + "\n")
+        print(line)
+        return 0 if ready else 1
     body, ready = verdict_comment(result, repo, head)
     _append(summary, body)
     print(body)
@@ -5892,6 +6321,13 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
     else:
         clone_pull_request(args.repo, args.pr, head, args.workdir)
         workspace = args.workdir
+    # What the edit that started the run changed: the event's in the workflow, and in a dry run
+    # the edit that --edited plays (step 6 of .github 0.6.0).
+    if args.command == "dry-run":
+        played = getattr(args, "edited", None)
+        edit = Edit(tuple(name for name in EDITS if name in played)) if played else None
+    else:
+        edit = edit_of(event_payload(os.environ.get(EVENT_PATH_ENV)))
     count = prepare(
         args.repo,
         args.pr,
@@ -5902,6 +6338,7 @@ def _prepare(args: argparse.Namespace, summary: str | None) -> tuple[Path, int]:
         release=release,
         summary=summary,
         earlier=earlier,
+        edit=edit,
     )
     return workspace, count
 
@@ -5923,6 +6360,24 @@ def _prepare_range(args: argparse.Namespace, summary: str | None) -> tuple[Path,
         workspace = workdir
     count = prepare_range(args.repo, args.commit, workspace, main=args.main, summary=summary)
     return workspace, count
+
+
+# A dry run that plays an edit which the review judges as a push does (step 6 of .github 0.6.0).
+PLAYED_PUSH = (
+    "conventions: the edit that --edited plays judges as a push does, as a dry run without "
+    "--edited does; no review"
+)
+
+
+def _edit_case(review: Path) -> str | None:
+    """The case of the edit that ``meta.json`` names, ``STANDS`` or ``DESCRIPTION``; else None."""
+    try:
+        meta = json.loads((review / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    edit = meta.get(EDIT) if isinstance(meta, dict) else None
+    case = edit.get("case") if isinstance(edit, dict) else None
+    return case if case in (STANDS, DESCRIPTION) else None
 
 
 def _listed(finding: Mapping[str, object], whole: str = "the pull request") -> str:
@@ -6071,6 +6526,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="a verdict file an earlier dry run wrote with --out: judge as the run after it",
     )
+    dry.add_argument(
+        "--edited",
+        action="append",
+        choices=("title", "body"),
+        help=(
+            "play an edit of the pull request that changed this, repeated for both: the run judges "
+            "as the run of that edit does, the title before taken as one of the same kind"
+        ),
+    )
     main_option(dry)
     loop_options(dry)
 
@@ -6079,6 +6543,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--max-turns must be at least 1")
     if args.command == "dry-run" and args.commit is not None and args.earlier is not None:
         parser.error("--earlier takes the verdict file of a pull request's dry run, not --commit")
+    if args.command == "dry-run" and args.commit is not None and args.edited:
+        parser.error("--edited plays an edit of a pull request, not --commit")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
 
     if args.command == "range-gate":
@@ -6134,6 +6600,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     workspace, count = _prepare(args, summary)
                 else:
                     workspace, count = _prepare_range(args, summary)
+                if args.edited and _edit_case(workspace / REVIEW_DIR) is None:
+                    # A dry run without --edited is that review (step 6 of .github 0.6.0).
+                    _notice(PLAYED_PUSH, summary)
+                    return 2
                 if count == 0:
                     # As the workflow: nothing to judge passes with the notice, no API call.
                     return 0

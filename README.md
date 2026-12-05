@@ -271,7 +271,13 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     `dependabot[bot]`) ends the job `gate` green with the notice "conventions: Dependabot PR,
     reviewed by `ci` only", since Dependabot runs get no Actions secrets. A pull request the
     condition admits and the mode does not review ends it green with its notice. Either way
-    the check `conventions / conventions` reports as skipped. A pull request
+    the check `conventions / conventions` reports as skipped. A merged pull request gets no
+    review: it ends the job `gate` green with its notice, that an edit after its merge judges
+    nothing, read from `pull_request.merged` of the event's file, and its check reports as
+    skipped too, since after
+    the merge the check's last comment on it may be the range's, which the review would otherwise
+    take for its own run before and rewrite (https://github.com/xippios/.github/issues/140). A
+    pull request
     opened or updated by any other GitHub App (a login ending in `[bot]`) gets no review and
     fails by design, with
     "conventions: a pull request opened or updated by a GitHub App gets no review", as the
@@ -403,6 +409,36 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
     judged again; a run that builds on none gets the instructions and the first message it got
     before. The job summary says which of the three the run did, and the comment says it on its
     line `Built on:` after `Judged:`, naming the run and the commit it built on.
+  - **An edit** (https://github.com/xippios/.github/issues/140): a run that an edit starts
+    reads what the edit changed from its event, `changes` of the file that
+    `GITHUB_EVENT_PATH` names: the title, the description or the base. The trigger file already
+    runs on `edited`, so no permission, input, secret or event is added and a caller changes
+    nothing. Where the check's last comment gives a verdict on the very head, by its hidden line
+    and its lead, and the base did not change, the run judges the description alone against the
+    documents. Its material is the pull request's `pr.json`, the documents and the findings of
+    the run before, with no diff, no log, no lines and no checks, and the judge's instructions
+    say so after a pull request's, with a first message and tools of their own. A finding of
+    that review concerns the description and names no file. Each finding of the run before gets
+    its state, or `kept` where the edit did not touch what it names, and a finding that names a
+    file is always kept, since it is on the range: a kept finding stands as that run gave it,
+    blocking where it blocked, after the description's own findings. A finding on the description that
+    the edit removed is `fixed`, and one that blocked stops blocking as on every run. Where the
+    title alone changed on a release pull request before and after, the run makes no model call,
+    the verdict stands and the comment stays: the Verdict step decides the check by the verdict
+    that the comment gives on the head, says so in the job summary and posts nothing. Where no
+    comment gives a verdict on the head, the base changed, or the title makes or unmakes a
+    release pull request or changes the version of the release, which sets where its range
+    starts (the range, above), the run judges as the run of a push does. The job summary says
+    which of these the run did and why. The comment of a description's run says on its line
+    `Judged:` that it judged the description alone and after which edit, and on a line `Kept:`
+    how many findings of the run before it kept; each kept finding ends in "Kept from the run
+    before.", and under the run before it reads "Kept: finding N above.". The hidden line holds
+    the description's findings and the kept ones alike, so a later run reads them as the run
+    before on this head, and the run of a first release that judged its whole package stays one
+    that a later push builds on. A kept finding shows the quote that its document still holds,
+    and no mark and no answers of its fixed test, which the hidden line does not carry. A comment
+    of every form before this step reads as before, and one whose hidden line does not read gives
+    no verdict on the head.
   - **The quote** (https://github.com/xippios/.github/issues/116): a finding blocks only where
     it quotes the sentence of the document that the change breaks. Each finding carries that
     sentence word for word in `quote`, and a blocking finding needs it. The script checks it
@@ -1091,7 +1127,14 @@ file that an earlier dry run wrote with `--out`, which names the pull request an
 that run judged, and stands for the check's comment, so a dry run judges as a later run before
 any comment carries the hidden line. It refuses, before any clone, the file of a run that
 returned no verdict and that of another pull request. It prints the states, the marks and the tests as the comment shows them, after the
-findings. Both forms below look for the judged commit to build on as the workflow does: each
+findings. `--edited body` or `--edited title`, or both, plays an edit of the pull request that
+changed them, which the run of that edit judges as it would (an edit, under `conventions.yml`
+above): with `--earlier` on the head that the pull request now has, an edit of the description
+judges the description alone in one short call, and an edit of the title alone of a release pull
+request makes no call and prints the verdict that stands. It takes the title before as one of the
+same kind and version. Where the edit it plays judges as a push does, as where `--earlier` names
+another head, the dry run says so and stops before the judge, exit status 2, since a dry run
+without `--edited` is that review. Both forms below look for the judged commit to build on as the workflow does: each
 reads the runs before with gh's login and prints which judged commit it builds on, or that it
 builds on none and why, before the review starts. It needs
 `gh` signed in, whose login stands for the workflow's token, and a `DOCUMENTS_READ_TOKEN` in the
