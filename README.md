@@ -64,8 +64,10 @@ and whether TypeScript emits, and for ESLint the globals and the ignored paths.
 
 A repository lists the package by the tag of a release, beside the versions of ESLint, Prettier and
 TypeScript that it uses. The package's `peerDependencies` name the versions that read its files,
-and npm checks them at the install. `v0.7.0` is the first tag with the package. The lines in the
-repository's `package.json`:
+and npm checks them at the install. The package takes TypeScript `>=5.8.0 <6.1.0`, whose upper bound
+is typescript-eslint's, and npm refuses to install it beside another by the error `ERESOLVE`.
+
+`v0.7.0` is the first tag with the package. The lines in the repository's `package.json`:
 
 ```json
 {
