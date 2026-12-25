@@ -1,7 +1,8 @@
 # xippios/.github
 
 The organization's `.github` repository: its defaults, the issue forms under
-`.github/ISSUE_TEMPLATE/` and the pull request template of every repository, the reusable
+`.github/ISSUE_TEMPLATE/` and the pull request template of every repository, the shared
+configuration of TypeScript, Prettier and ESLint as an npm package, the reusable
 workflows that a repository calls as jobs, and the records of its design decisions under
 `docs/adr/`. The coordinate workspaces call
 `spelling.yml`, the spelling check (C79), from coordinate-core 0.5.1, and
@@ -37,6 +38,95 @@ prefix, and it has no field for who filed, since the account and the `by:` label
 Each file's header names the release it was written from: a form changes in the core's style and
 its next release, never here. The generator this repository kept until then left with
 https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
+
+## The shared files
+
+Three files at the root, beside `ruff.toml`, hold the shared configuration of the organization's
+stack (ADR-0001). They are the npm package `@xippios/config`, which a repository installs by a tag
+of this repository and from no registry (ADR-0002).
+
+- **`tsconfig.json`** sets the strictness of the type check. It turns on `strict`,
+  `noUncheckedIndexedAccess`, `noImplicitOverride` and `noFallthroughCasesInSwitch`, and with
+  `erasableSyntaxOnly`, `verbatimModuleSyntax` and `isolatedModules` a tool can strip the types of
+  each file by itself. `skipLibCheck` leaves the declaration files of the dependencies unchecked.
+- **`prettier.config.js`** sets lines of 100 characters and keeps Prettier's own defaults for the
+  rest.
+- **`eslint.config.js`** sets ESLint's recommended rules and typescript-eslint's strict,
+  type-checked ones, which read the `tsconfig.json` nearest to a file. The files `.js`, `.cjs` and
+  `.mjs` are linted without types. Rules for Vue's single-file components wait in
+  https://github.com/xippios/.github/issues/216.
+
+They hold what serves every repository alike. What its runtime or its bundler sets stays in a
+repository's own files: the module system, the resolution, the target, the libraries, the types
+and whether TypeScript emits, and for ESLint the globals and the ignored paths.
+
+### How a repository takes them
+
+A repository lists the package by the tag of a release, beside the versions of ESLint, Prettier and
+TypeScript that it uses. The package's `peerDependencies` name the versions that read its files,
+and npm checks them at the install. The package takes TypeScript `>=5.8.0 <6.1.0`, whose upper bound
+is typescript-eslint's, and npm refuses to install it beside another by the error `ERESOLVE`.
+
+`v0.7.0` is the first tag with the package. The lines in the repository's `package.json`:
+
+```json
+{
+  "devDependencies": {
+    "@xippios/config": "git+https://git@github.com/xippios/.github.git#v0.7.0"
+  }
+}
+```
+
+The `git@` before the host keeps npm's lock on HTTPS: `package-lock.json` then holds this URL with
+the commit of the tag. Without it npm writes `git+ssh://` for a repository on GitHub. From this
+lock `npm ci` installs with no SSH key and no token.
+
+From version 12 on, npm refuses a dependency from git by default. The line below allows the ones
+that the repository's own `package.json` lists, and npm 10 and 11 install with it too. It stands in
+the repository's `.npmrc`:
+
+```ini
+allow-git=root
+```
+
+The repository's three files then point to the package, each with what the repository sets itself.
+The options below are an example of a project that Node runs. Its `tsconfig.json`:
+
+```json
+{
+  "extends": "@xippios/config/tsconfig.json",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src"]
+}
+```
+
+Prettier's configuration is the name of the shared one, as the whole file `.prettierrc.json`:
+
+```json
+"@xippios/config/prettier.config.js"
+```
+
+ESLint's configuration names the repository's folder, since typescript-eslint would else take the
+package's folder for it. The whole file `eslint.config.js`:
+
+```js
+import shared from "@xippios/config/eslint.config.js";
+import { defineConfig } from "eslint/config";
+
+export default defineConfig(shared, {
+  languageOptions: {
+    parserOptions: {
+      tsconfigRootDir: import.meta.dirname,
+    },
+  },
+});
+```
 
 ## The workflows
 
@@ -976,14 +1066,16 @@ https://github.com/xippios/.github/issues/33. `config.yml` stays by hand.
 
   The job `ci` runs ruff 0.17.1, the rev of the templates' `ruff-pre-commit` hook, the scripts'
   tests on a pinned pytest (with the review's `anthropic` 2.3.0 and `spelling.yml`'s codespell;
-  a fake client, no key, no network), and actionlint with the runner's shellcheck on every
+  a fake client and no key), and actionlint with the runner's shellcheck on every
   `run:` script, and times out after 15 minutes. It calls `spelling.yml` over `README.md`,
   `.github` and `scripts` as the job `spelling`, and `ci` runs where that job failed too and
   fails at its last step where it did not pass, since a job that a failed need skips reports
   as skipped, which passes: so `ci` passes only where both pass. `ci` counts a `spelling` job
   that did not run as not passed, so the switch `WORKFLOW_SPELLING` is for callers. The one test of
   `site-tests.yml` that requires a site with the real Composer uses the runner's PHP and
-  Composer, and is skipped elsewhere without them.
+  Composer, and is skipped elsewhere without them. The tests of the shared files install the
+  package into a sample project on the runner's Node and npm, take the tools from the npm registry
+  at the versions of `package-lock.json`, and are skipped only where Node or npm is missing.
 
 Every action in the workflows is pinned to a commit SHA with its version in a comment, written as
 the action's own tags write it, with or without the `v`. It is the one comment a workflow file of
@@ -1169,7 +1261,8 @@ uvx --from actionlint-py==1.7.12.25 actionlint
 ```
 
 `ci` runs actionlint with the runner's shellcheck; locally, add it with
-`uvx --from actionlint-py==1.7.12.25 --with shellcheck-py sh -c actionlint`.
+`uvx --from actionlint-py==1.7.12.25 --with shellcheck-py sh -c actionlint`. The tests of the
+shared files run on Node and npm and need a reachable npm registry, as in `ci`.
 
 ## Running the review locally
 
@@ -1247,6 +1340,11 @@ what the review holds a repository to, but for the names (under `conventions.yml
 sdk-template by the row https://github.com/xippios/.github/issues/169, and nothing keeps it in step
 with either repository. A change of what binds in sdk-core or sdk-template reaches `BINDS` by a
 row in this repository and the pull request that changes the list.
+
+A change of a shared file reaches a repository with the release whose tag it lists, never with the
+merge. `package.json` ships the three files alone, but npm adds the manifest and this README to
+every package it packs. After a change of its dependencies, `npm install --package-lock-only` writes
+`package-lock.json` again.
 
 A design decision is a record, `docs/adr/NNNN-<slug>.md`, cited here as `ADR-NNNN`. Once the
 question that decides it is closed,

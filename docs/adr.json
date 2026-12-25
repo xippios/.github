@@ -18,6 +18,20 @@
       "supersedes": [],
       "other": [],
       "superseded_by": null
+    },
+    {
+      "id": "ADR-0002",
+      "number": 2,
+      "title": "The shared files as an npm package installed by this repository's tag",
+      "path": "docs/adr/0002-the-shared-files-as-an-npm-package-installed-by-this.md",
+      "status": "Accepted",
+      "date": "2026-12-25",
+      "decided_by": "https://github.com/xippios/.github/issues/213, https://github.com/xippios/.github/issues/222",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
+      "other": [],
+      "superseded_by": null
     }
   ]
 }
