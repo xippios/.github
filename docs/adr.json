@@ -8,7 +8,12 @@
       "status": "Accepted",
       "date": "2026-12-25",
       "decided_by": "https://github.com/xippios/coordinate/issues/181",
-      "amended": [],
+      "amended": [
+        {
+          "date": "2026-12-25",
+          "by": "https://github.com/xippios/.github/issues/214"
+        }
+      ],
       "amends": [],
       "supersedes": [],
       "other": [],
