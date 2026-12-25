@@ -1,0 +1,30 @@
+{
+  "name": "@xippios/config",
+  "version": "0.0.0",
+  "description": "The shared configuration of TypeScript, Prettier and ESLint",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xippios/.github.git"
+  },
+  "type": "module",
+  "exports": {
+    "./tsconfig.json": "./tsconfig.json",
+    "./prettier.config.js": "./prettier.config.js",
+    "./eslint.config.js": "./eslint.config.js"
+  },
+  "files": [
+    "tsconfig.json",
+    "prettier.config.js",
+    "eslint.config.js"
+  ],
+  "dependencies": {
+    "@eslint/js": "^10.0.1",
+    "typescript-eslint": "^8.56.0"
+  },
+  "peerDependencies": {
+    "eslint": "^10.0.0",
+    "prettier": "^3.0.0",
+    "typescript": ">=5.8.0"
+  }
+}
