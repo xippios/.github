@@ -1,8 +1,9 @@
 # xippios/.github
 
 The organization's `.github` repository: its defaults, the issue forms under
-`.github/ISSUE_TEMPLATE/` and the pull request template of every repository, and the
-reusable workflows that a repository calls as jobs. The coordinate workspaces call
+`.github/ISSUE_TEMPLATE/` and the pull request template of every repository, the reusable
+workflows that a repository calls as jobs, and the records of its design decisions under
+`docs/adr/`. The coordinate workspaces call
 `spelling.yml`, the spelling check (C79), from coordinate-core 0.5.1, and
 `conventions.yml`, the conventions review by mode on each repository's own documents, from
 coordinate-core 0.6.4 (C57 as amended by coordinate-core#364, .github#32); `adr-index.yml`
@@ -16,6 +17,10 @@ Names: created as `xippios/.github`, renamed `xippios/sdk-gates` on 2026-10-27 a
 clone in the coordinate root is `defaults`. GitHub redirected the old name until 2026-11-03,
 so `conventions.yml` checks the repository out by its name, `xippios/.github` (gap
 .github#16), into the directory still named `.sdk-gates`.
+
+## Documents
+
+- .github: [docs/adr.md](https://github.com/xippios/.github/blob/main/docs/adr.md) — the index of the decision records under `docs/adr/`, written by `scripts/adr_index.py`.
 
 ## The forms
 
@@ -1237,8 +1242,24 @@ A change here is a branch and a pull request, which `ci` checks (the checks, abo
 request that changes `conventions.py` is checked by `ci` and the dry run above; the review no
 longer runs on this repository's own pull requests (C58). The documents the review judges by
 are each repository's own, listed in its README's `## Documents` (C80), so nothing here decides
-what a repository is held to, but for the names (under `conventions.yml` above): `BINDS` in
+what the review holds a repository to, but for the names (under `conventions.yml` above): `BINDS` in
 `scripts/names.py` copies what binds sdk-core from its ADR-0065, decision 5, and sets what binds
 sdk-template by the row https://github.com/xippios/.github/issues/169, and nothing keeps it in step
 with either repository. A change of what binds in sdk-core or sdk-template reaches `BINDS` by a
 row in this repository and the pull request that changes the list.
+
+A design decision is a record, `docs/adr/NNNN-<slug>.md`, cited here as `ADR-NNNN`. Once the
+question that decides it is closed,
+`coordinate adr new --worktree <path> --title "…" --question <ref>` writes the record with its
+number and its status line, and the index with it. The context, the decision and the
+consequences are written by hand.
+
+The index is `docs/adr.md` for people and `docs/adr.json` for machines, and no one edits either by
+hand. After a change of a record's title or status line, `python3 -I scripts/adr_index.py` writes
+both again, and the scripts' tests, which `ci` runs, fail while either differs from the records.
+
+`scripts/adr_index.py` is a copy of the coordinate workspace's own script, byte for byte, since
+`coordinate adr new` refuses a checkout without the script and runs no other version of it. No
+template renders this repository, so a new version arrives as a pull request that copies it, and
+the copy is never changed here. It writes this repository's index alone: the job of
+`adr-index.yml` runs its caller's own script.
