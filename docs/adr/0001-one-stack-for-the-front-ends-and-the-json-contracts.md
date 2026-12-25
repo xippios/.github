@@ -1,6 +1,6 @@
 # ADR-0001: One stack for the front ends and the JSON contracts
 
-Status: Accepted · Date: 2026-12-25 · Decided by https://github.com/xippios/coordinate/issues/181
+Status: Accepted · Date: 2026-12-25 · Decided by https://github.com/xippios/coordinate/issues/181 · Amended 2026-12-25 by https://github.com/xippios/.github/issues/214
 
 ## Context
 
@@ -25,8 +25,10 @@ choice below serves the reason that the context gives, and one with a further re
 - **Language.** TypeScript. Laravel's own starter kits include it with Vue 3
   (https://laravel.com/starter-kits).
 - **Build.** Vite 8.
-- **CSS.** Tailwind CSS 4, which the same starter kits include. The theme's tokens stand in `@theme`
-  under the names primary, secondary, success, danger, warning and info.
+- **CSS.** Tailwind CSS 4, which the same starter kits include. The stack holds no rule on colors,
+  whose names and values are each project's. Amended by
+  https://github.com/xippios/.github/issues/214: the names of the theme's tokens left this record,
+  since the stack is the tool chain alone.
 - **Tests.** Vitest.
 - **Lint and format.** ESLint and Prettier.
 - **Contracts.** Zod 4, emitted as JSON Schema 2020-12. Python's `jsonschema` and PHP's
