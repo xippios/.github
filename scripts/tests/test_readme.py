@@ -59,6 +59,7 @@ EVENTS = {
     "ci.yml": "every pull request of this repository and on a push to `main`",
     "conventions-range.yml": "a push to `main` and on a dispatch",
     "conventions.yml": "a pull request's opening, push, reopening and edit",
+    "release.yml": "a push to `main` that changes `package.json` and on a dispatch",
     "site-tests.yml": "a pull request and on a push to `main`",
     "spelling.yml": "a pull request's opening, push and reopening",
 }
@@ -67,9 +68,12 @@ SWITCHES = {
     "ci.yml": None,
     "conventions-range.yml": "WORKFLOW_CONVENTIONS",
     "conventions.yml": "WORKFLOW_CONVENTIONS",
+    "release.yml": None,
     "site-tests.yml": None,
     "spelling.yml": "WORKFLOW_SPELLING",
 }
+# The checks of the workflows that no file calls, which the table of the wiring leaves out.
+OWN_CHECKS = {"ci.yml": "ci", "release.yml": "release"}
 
 
 def first_paragraph(name: str) -> str:
@@ -100,9 +104,10 @@ def handover(name: str) -> list[str]:
 
 
 def check_context(name: str) -> str:
-    """The check context of the workflow `name`, from the table of the wiring; `ci` for ci.yml."""
+    """The check context of the workflow `name`, from the table of the wiring, or the job of a
+    workflow that no file calls."""
     found = re.search(rf"^\| `{re.escape(name)}` \| `[a-z-]+` \| `([^`]+)` \|$", README, re.M)
-    return found.group(1) if found else "ci"
+    return found.group(1) if found else OWN_CHECKS[name]
 
 
 def test_the_readme_is_titled_by_the_repositorys_name() -> None:

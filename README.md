@@ -1076,6 +1076,33 @@ export default defineConfig(shared, {
   Composer, and is skipped elsewhere without them. The tests of the shared files install the
   package into a sample project on the runner's Node and npm, take the tools from the npm registry
   at the versions of `package-lock.json`, and are skipped only where Node or npm is missing.
+- **`.github/workflows/release.yml`** tags a release of this repository and publishes its GitHub
+  release, as the workspace's repositories release, check `release`. It runs on a push to `main`
+  that changes `package.json` and on a dispatch. No file calls it, since it is no reusable workflow.
+  Permissions: `contents: read`. Its one job alone gets `contents: write`, for the tag and the
+  release. No variable switches it.
+
+  The job reads the version of `package.json` and its section `## [<version>] - <date>` of
+  `CHANGELOG.md`. Where the tag `v<version>` is missing, it sets an annotated one and pushes it, and
+  where the GitHub release is missing, it then publishes it with that section as its notes. Where
+  both stand, or the version has no section, it does nothing and passes.
+
+  - **The commit** that gets the tag is the one that brought the version: the newest first parent of
+    `main` whose `package.json` holds it where its own first parent's does not. On the push of a
+    release's merge it is that merge. A dispatch on `main` serves a release that got no tag, such as
+    one whose section had no date yet, and leaves the merges after it out of the tag.
+  - **A tag without its release** is what a run leaves that fails once the tag is pushed. The next run
+    on `main`, such as a dispatch, publishes the release and leaves the tag as it is.
+  - **The branch** is `main`, on a push and on a dispatch alike. A dispatch on another one starts
+    no job.
+  - **No guess**: where a `package.json` among those first parents does not parse, or the checkout
+    holds a part of the history alone, the run fails before it sets a tag.
+  - **The token** stays in the job's checkout, the only one here that keeps it, since the push of
+    the tag needs it. No other action runs, and the runner's `python3` reads the files.
+  - **The tag** serves the repositories that take the npm package alone (ADR-0002). Every caller
+    goes on calling the reusable workflows at `main`.
+
+  The job times out after 5 minutes.
 
 Every action in the workflows is pinned to a commit SHA with its version in a comment, written as
 the action's own tags write it, with or without the `v`. It is the one comment a workflow file of
@@ -1235,8 +1262,8 @@ A variable `WORKFLOW_<NAME>` with the values `on` and `off` switches a workflow 
 switch (https://github.com/xippios/.github/issues/111, as the human amended it on 2026-11-22):
 GitHub reads the calling repository's variable over the organization's, a called workflow reads
 its caller's, and the workflow is on where neither sets one. Only `off` switches it off, compared without case,
-and any other value leaves it on. Of the workflows of this repository, four carry a switch and two
-never do.
+and any other value leaves it on. Of the workflows of this repository, four carry a switch and
+three never do.
 
 - **A switch**: `spelling.yml` and `adr-index.yml` carry theirs in their job's condition,
   `vars.WORKFLOW_SPELLING != 'off'` and `vars.WORKFLOW_ADR_INDEX != 'off'`, so on `off` no runner
@@ -1245,8 +1272,9 @@ never do.
   `conventions.yml` above, in the condition of each of its two jobs, so on `off` neither is called
   and `conventions / conventions` reports nothing.
 - **No switch**: `site-tests.yml` and `ci.yml` carry no switch and get none, since they prove a
-  change before it merges. Neither file reads a variable, so no value of a repository or of the
-  organization skips them. Such a workflow goes by a pull request that removes its file. `ci.yml`
+  change before it merges. `release.yml` carries none either, since it tags a release that has
+  merged. None of the three reads a variable, so no value of a repository or of the organization
+  skips them. Such a workflow goes by a pull request that removes its file. `ci.yml`
   calls `spelling.yml`, and `ci` fails where this repository's switch skips that job (the entry
   of `ci.yml`, above).
 
@@ -1361,3 +1389,27 @@ both again, and the scripts' tests, which `ci` runs, fail while either differs f
 template renders this repository, so a new version arrives as a pull request that copies it, and
 the copy is never changed here. It writes this repository's index alone: the job of
 `adr-index.yml` runs its caller's own script.
+
+### The changelog and the release
+
+A pull request that changes more than the documentation brings its entry of the changelog as a
+fragment, one file for each change, in the form that `changelog/README.md` gives.
+`coordinate pr new` refuses one of this repository without a fragment, unless
+`--no-changelog "<reason>"` says why its users see no change.
+
+This repository releases as the workspace's repositories release. A pull request titled
+`<version> Release` sets the version and brings its section, and on its merge `release.yml` (its
+entry, above) tags the commit and publishes the GitHub release. No one pushes a tag by hand.
+
+The pull request of a release changes four files and the folder of the fragments:
+
+- **`package.json` and `package-lock.json`** carry the version, the lock in two places.
+  `npm version <version> --no-git-tag-version` writes it into both files.
+- **`CHANGELOG.md` and `changelog/`**: `coordinate changelog assemble <version> --worktree <path>`
+  writes the section from the fragments and removes them.
+- **`README.md`** names the tag in the line by which a repository takes the package (how a
+  repository takes them, under the shared files above).
+
+The scripts' tests, which `ci` runs, fail while the lock, the changelog or this README stands at
+another version than `package.json`. Before the first release that version is `0.0.0`, which has no
+section and no tag.

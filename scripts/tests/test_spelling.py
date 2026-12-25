@@ -1,9 +1,10 @@
 """The spelling check (C79, coordinate-core 0.5.1 step 4, .github#18): `spelling.yml` runs a pinned
 codespell with its en-GB_to_en-US dictionary over the paths its caller names, wherever C79 reaches:
 hidden directories, possessives and identifiers included. This repository's `ci` calls it over
-`README.md`, `.github` and `scripts`, and a test here runs it over `docs` (.github#221). The tests
-run the workflow's own step, with `uvx` replaced by the codespell of the test environment, which
-must be the version the workflow pins."""
+`README.md`, `.github` and `scripts`, and two tests here run it over `docs` (.github#221) and over
+`CHANGELOG.md` with `changelog` (step 3 of .github 0.7.0). The tests run the workflow's own step,
+with `uvx` replaced by the codespell of the test environment, which must be the version the
+workflow pins."""
 
 import os
 import re
@@ -205,6 +206,13 @@ def test_the_records_of_this_repository_are_in_american_spelling(tmp_path: Path)
     """The job `spelling` of `ci` does not name `docs`, so this test holds the records and their
     index to the check within `ci` (finding 1 of the review of .github#219)."""
     code, out = check(tmp_path, "docs", checkout=ROOT)
+    assert code == 0, out
+
+
+def test_the_changelog_of_this_repository_is_in_american_spelling(tmp_path: Path) -> None:
+    """The job `spelling` of `ci` names neither path, and the release publishes the text as the
+    notes of a GitHub release."""
+    code, out = check(tmp_path, "CHANGELOG.md changelog", checkout=ROOT)
     assert code == 0, out
 
 
