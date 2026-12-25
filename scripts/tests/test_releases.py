@@ -28,8 +28,10 @@ TAG = re.compile(r"git\+https://git@github\.com/xippios/\.github\.git#v(\d+\.\d+
 FRAGMENT = re.compile(
     r"(?:added|changed|fixed|removed|security|breaking)-[a-z0-9]+(?:-[a-z0-9]+)*\.md"
 )
-# A citation in the parentheses that close a bullet.
-CITATION = re.compile(r"ADR-\d{4}|https://[^\s,()]+")
+# A citation in the parentheses that close a bullet, each kind that the form takes: a former entry
+# of coordinate-core, a section, a record, by its repository's name where it is another's, a URL.
+RECORD = r"ADR-(?:\d{4}|C\d{3})"
+CITATION = re.compile(rf"C\d+|§\d+(?:\.\d+)*|(?:\.?[A-Za-z0-9][\w.-]* )?{RECORD}|https://[^\s,()]+")
 # A row of this repository, for the bullets below.
 ROW = "https://github.com/xippios/.github/issues/222"
 

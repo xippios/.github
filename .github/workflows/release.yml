@@ -24,15 +24,20 @@ jobs:
           persist-credentials: true
       - name: version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(python3 -I -c 'import json; print(json.load(open("package.json"))["version"])')
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          tagged=no
           if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
-            echo "tagged=yes" >> "$GITHUB_OUTPUT"
-            echo "release: v$version stands, so there is nothing to release"
+            tagged=yes
+          fi
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
+          if [ "$tagged" = yes ] && gh release view "v$version" > /dev/null; then
+            echo "release: v$version stands with its GitHub release, so there is nothing to release"
             exit 0
           fi
-          echo "tagged=no" >> "$GITHUB_OUTPUT"
           python3 -I - "$version" > notes.md <<'PY'
           import re, sys
           version = sys.argv[1]
@@ -46,7 +51,8 @@ jobs:
             echo "release: CHANGELOG.md has no dated section of $version, so there is nothing to release"
             exit 0
           fi
-          commit=$(python3 -I - "$version" <<'PY'
+          if [ "$tagged" = no ]; then
+            commit=$(python3 -I - "$version" <<'PY'
           import json, subprocess, sys
           version = sys.argv[1]
           def git(*args):
@@ -66,17 +72,17 @@ jobs:
                       print(f"package.json of {commit} or of its first parent does not parse: {error}", file=sys.stderr)
                       break
           PY
-          )
-          if [ -z "$commit" ]; then
-            echo "::error::release: no first parent of main is known to have brought $version into package.json, so nothing is tagged"
-            exit 1
+            )
+            if [ -z "$commit" ]; then
+              echo "::error::release: no first parent of main is known to have brought $version into package.json, so nothing is tagged"
+              exit 1
+            fi
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
           fi
           echo "section=yes" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - name: tag and publish
+      - name: tag
         if: steps.version.outputs.tagged == 'no' && steps.version.outputs.section == 'yes'
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ steps.version.outputs.commit }}
         run: |
@@ -84,4 +90,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" "$COMMIT" -m ".github $VERSION"
           git push origin "v$VERSION"
+      - name: publish
+        if: steps.version.outputs.section == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
           gh release create "v$VERSION" --title ".github $VERSION" --notes-file notes.md

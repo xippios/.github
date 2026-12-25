@@ -1082,14 +1082,17 @@ export default defineConfig(shared, {
   Permissions: `contents: read`. Its one job alone gets `contents: write`, for the tag and the
   release. No variable switches it.
 
-  The job reads the version of `package.json`. Where the tag `v<version>` stands, or `CHANGELOG.md`
-  has no section `## [<version>] - <date>`, it does nothing and passes. Otherwise it sets an
-  annotated tag, pushes it and publishes the release with that section as its notes.
+  The job reads the version of `package.json` and its section `## [<version>] - <date>` of
+  `CHANGELOG.md`. Where the tag `v<version>` is missing, it sets an annotated one and pushes it, and
+  where the GitHub release is missing, it then publishes it with that section as its notes. Where
+  both stand, or the version has no section, it does nothing and passes.
 
   - **The commit** that gets the tag is the one that brought the version: the newest first parent of
     `main` whose `package.json` holds it where its own first parent's does not. On the push of a
     release's merge it is that merge. A dispatch on `main` serves a release that got no tag, such as
     one whose section had no date yet, and leaves the merges after it out of the tag.
+  - **A tag without its release** is what a run leaves that fails once the tag is pushed. The next run
+    on `main`, such as a dispatch, publishes the release and leaves the tag as it is.
   - **The branch** is `main`, on a push and on a dispatch alike. A dispatch on another one starts
     no job.
   - **No guess**: where a `package.json` among those first parents does not parse, or the checkout
