@@ -69,7 +69,7 @@ def faults(name: str, text: str) -> list[str]:
     close, its notes under it, and no line of more than 120 characters without its URLs."""
     lines = text.strip().splitlines()
     notes = [number for number, line in enumerate(lines) if line.startswith("  - ")]
-    bullet = " ".join(lines[: notes[0]] if notes else lines)
+    bullet = " ".join(lines[: notes[0]] if notes else lines).rstrip()
     closing = re.search(r"\(([^()]*)\)$", bullet)
     cited = closing.group(1).split(",") if closing else [""]
     widths = [len(re.sub(r"https?://[^\s,()]+", "", line).rstrip()) for line in lines]
