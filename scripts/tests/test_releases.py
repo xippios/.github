@@ -153,11 +153,12 @@ def test_each_fragment_is_one_bullet_that_its_citations_close() -> None:
         f"(sdk-core ADR-0065, .github ADR-0001, {ROW})",
         f"(C57,\n  {ROW},\n  {ROW})",
         f"({ROW})\n  - Hand-apply: Move the line\n    into `.npmrc` (once).",
+        f"({ROW}) \n  - Hand-apply: Move the line.",
     ],
 )
 def test_a_fragment_closes_with_every_citation_of_the_form(closing: str) -> None:
     """A record of this repository, a former entry of coordinate-core, a section, a record of
-    another repository by its name, and a URL."""
+    another repository by its name, and a URL. A space after them, over a note, is no fault."""
     assert faults("added-x.md", f"- A change.\n  {closing}\n") == []
 
 
