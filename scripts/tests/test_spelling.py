@@ -1,8 +1,9 @@
 """The spelling check (C79, coordinate-core 0.5.1 step 4, .github#18): `spelling.yml` runs a pinned
 codespell with its en-GB_to_en-US dictionary over the paths its caller names, wherever C79 reaches:
-hidden directories, possessives and identifiers included. This repository's `ci` calls it over its
-own files. The tests run the workflow's own step, with `uvx` replaced by the codespell of the test
-environment, which must be the version the workflow pins."""
+hidden directories, possessives and identifiers included. This repository's `ci` calls it over
+`README.md`, `.github` and `scripts`, and a test here runs it over `docs` (.github#221). The tests
+run the workflow's own step, with `uvx` replaced by the codespell of the test environment, which
+must be the version the workflow pins."""
 
 import os
 import re
@@ -47,8 +48,12 @@ def step(name: str) -> str:
     return "\n".join(script) + "\n"
 
 
-def check(tmp_path: Path, paths: str, ignore_words: str = "cancelled") -> tuple[int, str]:
-    """Run the codespell step in a caller's checkout `tmp_path/caller`: exit code and output."""
+def check(
+    tmp_path: Path, paths: str, ignore_words: str = "cancelled", checkout: Path | None = None
+) -> tuple[int, str]:
+    """Run the codespell step in `checkout`, a caller's at `tmp_path/caller` where none is given:
+    exit code and output."""
+    workspace = checkout or tmp_path / "caller"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     uvx = bin_dir / "uvx"
@@ -63,11 +68,11 @@ def check(tmp_path: Path, paths: str, ignore_words: str = "cancelled") -> tuple[
         "PATHS": paths,
         "IGNORE_WORDS": ignore_words,
         "RUNNER_TEMP": str(runner_temp),
-        "GITHUB_WORKSPACE": str(tmp_path / "caller"),
+        "GITHUB_WORKSPACE": str(workspace),
     }
     done = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", step("codespell")],
-        cwd=tmp_path / "caller",
+        cwd=workspace,
         env=env,
         capture_output=True,
         text=True,
@@ -194,6 +199,13 @@ def test_ci_calls_the_spelling_check_over_this_repository() -> None:
     job = CI.split("\n  spelling:\n", 1)[1].split("\n  ci:\n", 1)[0]
     assert "uses: ./.github/workflows/spelling.yml" in job
     assert "paths: README.md .github scripts" in job
+
+
+def test_the_records_of_this_repository_are_in_american_spelling(tmp_path: Path) -> None:
+    """The job `spelling` of `ci` does not name `docs`, so this test holds the records and their
+    index to the check within `ci` (finding 1 of the review of .github#219)."""
+    code, out = check(tmp_path, "docs", checkout=ROOT)
+    assert code == 0, out
 
 
 def test_the_required_ci_fails_when_the_spelling_check_did_not_pass() -> None:
