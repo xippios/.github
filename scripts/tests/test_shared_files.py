@@ -174,19 +174,29 @@ def test_the_readmes_spec_keeps_the_lock_on_https() -> None:
 
 
 @pytest.fixture(scope="module")
-def tagged(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
-    """A throwaway clone of this checkout with the package's files as they stand, tagged as a
-    release is, and the commit that the tag names."""
+def npm() -> None:
+    """The runner's Node and npm, without which a test that asks for them is skipped."""
     if not (shutil.which("node") and shutil.which("npm")):
         pytest.skip("the runner has no Node or no npm")
-    clone = tmp_path_factory.mktemp("package") / "clone"
-    done("git", "clone", "--quiet", str(ROOT), str(clone), cwd=clone.parent)
+
+
+def release(checkout: Path, clone: Path) -> str:
+    """Makes `clone` of `checkout`, with the package's files as they stand here, tagged as a
+    release is, and returns the commit that the tag names."""
+    done("git", "clone", "--quiet", str(checkout), str(clone), cwd=clone.parent)
     for name in ("package.json", "package-lock.json", "README.md", *SHARED):
         shutil.copy(ROOT / name, clone / name)
     done("git", "add", "--all", cwd=clone)
     done("git", "commit", "--quiet", "--allow-empty", "-m", "a release", cwd=clone)
     done("git", "tag", f"v{manifest()['version']}", cwd=clone)
-    return clone, done("git", "rev-parse", "HEAD", cwd=clone).strip()
+    return done("git", "rev-parse", "HEAD", cwd=clone).strip()
+
+
+@pytest.fixture(scope="module")
+def tagged(npm: None, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    """A throwaway clone of this checkout that carries a release, and the release's commit."""
+    clone = tmp_path_factory.mktemp("package") / "clone"
+    return clone, release(ROOT, clone)
 
 
 @pytest.fixture(scope="module")
@@ -235,6 +245,31 @@ def with_fault(sample: Path, source: str, text: str, name: str, *args: str) -> s
     assert f"src/{source}" in out, out
     assert not re.search(r"src/(good|plain)\.", out), out
     return out
+
+
+def test_a_checkout_that_carries_the_versions_tag_still_gives_a_release(tmp_path: Path) -> None:
+    """Every clone carries it from the release on, until the next one sets another version (finding
+    2 of the review of #228). The clone's tag names its own commit, not the checkout's."""
+    tag = f"v{manifest()['version']}"
+    checkout, clone = tmp_path / "checkout", tmp_path / "clone"
+    done("git", "clone", "--quiet", str(ROOT), str(checkout), cwd=tmp_path)
+    done("git", "tag", "--force", tag, cwd=checkout)
+    commit = release(checkout, clone)
+    assert done("git", "tag", "--list", "--format=%(refname:short) %(objectname)", cwd=clone) == (
+        f"{tag} {commit}\n"
+    )
+
+
+@pytest.mark.usefixtures("npm")
+def test_an_install_runs_no_script(tmp_path: Path) -> None:
+    """The lock fixes the tools of the sample and not the packages below them, so a script could
+    arrive with a release that no commit here names (finding 3 of the review of #228). The project's
+    own script stands for such a one, since one setting of npm holds both."""
+    script = "node -e \"require('fs').writeFileSync('ran', '')\""
+    package = {"name": "scripted", "private": True, "scripts": {"postinstall": script}}
+    (tmp_path / "package.json").write_text(json.dumps(package))
+    done("npm", "install", f"--cache={tmp_path / 'npm-cache'}", cwd=tmp_path)
+    assert not (tmp_path / "ran").exists()
 
 
 def test_the_tag_installs_the_three_files_and_no_other_of_the_repository(
