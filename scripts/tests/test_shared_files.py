@@ -13,6 +13,7 @@ name are written by hand below. The sample runs on the runner's Node and npm, ta
 the npm registry, and is skipped only where Node or npm is missing."""
 
 import json
+import math
 import os
 import re
 import shutil
@@ -48,6 +49,27 @@ def manifest() -> dict:
 
 def lock() -> dict:
     return json.loads((ROOT / "package-lock.json").read_text())
+
+
+def spans(spec: str) -> list[tuple[tuple[float, ...], tuple[float, ...]]]:
+    """The versions that a range of npm admits, each span from its first version up to the first one
+    that is out. It reads the forms that the lock holds, `^1.2.3`, `>=1.2.3` and `<1.2.3`, joined by
+    a space or by `||`, and fails on another."""
+    found = []
+    for part in spec.split("||"):
+        low, high = (0.0,), (math.inf,)
+        for comparator in part.split():
+            read = re.fullmatch(r"(\^|>=|<)([1-9]\d*)\.(\d+)\.(\d+)", comparator)
+            assert read, f"{comparator} of {spec} has a form that this test does not read"
+            version = tuple(float(number) for number in read.groups()[1:])
+            if read[1] == "<":
+                high = version
+            else:
+                low = version
+            if read[1] == "^":
+                high = (version[0] + 1,)
+        found.append((low, high))
+    return found
 
 
 def section() -> str:
@@ -140,6 +162,22 @@ def test_the_lock_is_the_manifests_and_takes_every_package_from_the_registry() -
     assert all(url.startswith("https://registry.npmjs.org/") for url in resolved)
 
 
+def test_no_peer_range_admits_a_version_that_a_package_of_the_lock_refuses() -> None:
+    """A repository then reads from this package itself which tools it takes. An update of the lock
+    that narrows a tool's range fails here until the manifest follows."""
+    refused = [
+        f"{tool} {mine}, {path} takes {entry['peerDependencies'][tool]}"
+        for tool, mine in manifest()["peerDependencies"].items()
+        for path, entry in lock()["packages"].items()
+        if path and tool in entry.get("peerDependencies", {})
+        for low, high in spans(mine)
+        if not any(
+            first <= low and high <= out for first, out in spans(entry["peerDependencies"][tool])
+        )
+    ]
+    assert refused == []
+
+
 def test_the_base_tsconfig_sets_the_strictness_and_leaves_the_runtime_out() -> None:
     """A path of a base file is read from the package's folder, so it names none."""
     base = json.loads((ROOT / "tsconfig.json").read_text())
@@ -165,6 +203,10 @@ def test_the_readme_says_what_each_file_sets_and_how_a_repository_takes_the_pack
     assert "ADR-0002" in text
     taken = {"package.json", ".npmrc", "tsconfig.json", ".prettierrc.json", "eslint.config.js"}
     assert set(blocks()) == taken
+
+
+def test_the_readme_names_the_manifests_range_of_typescript() -> None:
+    assert f"`{manifest()['peerDependencies']['typescript']}`" in section()
 
 
 def test_the_readmes_spec_keeps_the_lock_on_https() -> None:
