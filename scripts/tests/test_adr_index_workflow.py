@@ -163,9 +163,8 @@ def test_the_workflow_runs_the_callers_own_script() -> None:
     script = step("index")
     assert f"script={SCRIPT}\n" in script
     assert 'python3 -I "$script" --check' in script
-    # the caller's checkout alone, and no copy of the script here
+    # the caller's checkout alone, never this repository's own copy, which writes its own index
     assert "repository:" not in workflow()
-    assert not (ROOT / SCRIPT).exists()
 
 
 def test_the_failure_names_the_command_the_workflow_runs_the_script_by() -> None:

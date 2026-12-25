@@ -1,0 +1,18 @@
+{
+  "records": [
+    {
+      "id": "ADR-0001",
+      "number": 1,
+      "title": "One stack for the front ends and the JSON contracts",
+      "path": "docs/adr/0001-one-stack-for-the-front-ends-and-the-json-contracts.md",
+      "status": "Accepted",
+      "date": "2026-12-25",
+      "decided_by": "https://github.com/xippios/coordinate/issues/181",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
+      "other": [],
+      "superseded_by": null
+    }
+  ]
+}
