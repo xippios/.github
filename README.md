@@ -1260,7 +1260,7 @@ uvx --from actionlint-py==1.7.12.25 actionlint
 
 `ci` runs actionlint with the runner's shellcheck; locally, add it with
 `uvx --from actionlint-py==1.7.12.25 --with shellcheck-py sh -c actionlint`. The tests of the
-shared files reach the npm registry, as in `ci`.
+shared files run on Node and npm and need a reachable npm registry, as in `ci`.
 
 ## Running the review locally
 

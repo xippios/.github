@@ -64,7 +64,7 @@ def blocks() -> dict[str, str]:
 
 def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     """One command, with no git or npm configuration of the user: a git identity for the throwaway
-    clone, and npm quiet."""
+    clone, and npm quiet and running no install script of any package."""
     env = {
         **os.environ,
         "GIT_CONFIG_GLOBAL": os.devnull,
@@ -74,6 +74,7 @@ def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
         "GIT_COMMITTER_NAME": "test",
         "GIT_COMMITTER_EMAIL": "test@example.invalid",
         "NPM_CONFIG_USERCONFIG": os.devnull,
+        "NPM_CONFIG_IGNORE_SCRIPTS": "true",
         "NPM_CONFIG_AUDIT": "false",
         "NPM_CONFIG_FUND": "false",
         "NPM_CONFIG_UPDATE_NOTIFIER": "false",
@@ -182,8 +183,9 @@ def npm() -> None:
 
 def release(checkout: Path, clone: Path) -> str:
     """Makes `clone` of `checkout`, with the package's files as they stand here, tagged as a
-    release is, and returns the commit that the tag names."""
-    done("git", "clone", "--quiet", str(checkout), str(clone), cwd=clone.parent)
+    release is, and returns the commit that the tag names. The clone takes no tag of the checkout,
+    which carries the version's own from the release on."""
+    done("git", "clone", "--quiet", "--no-tags", str(checkout), str(clone), cwd=clone.parent)
     for name in ("package.json", "package-lock.json", "README.md", *SHARED):
         shutil.copy(ROOT / name, clone / name)
     done("git", "add", "--all", cwd=clone)
