@@ -828,7 +828,7 @@ def test_the_readme_says_where_the_list_of_what_binds_comes_from() -> None:
     changing = README.split("\n## Changing this repository\n", 1)[1]
     flat = " ".join(changing.split())
     assert (
-        "so nothing here decides what a repository is held to, but for the names (under "
+        "so nothing here decides what the review holds a repository to, but for the names (under "
         "`conventions.yml` above): `BINDS` in `scripts/names.py` copies what binds sdk-core from "
         "its ADR-0065, decision 5, and sets what binds sdk-template by the row "
         "https://github.com/xippios/.github/issues/169, and nothing keeps it in step with either "
