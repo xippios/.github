@@ -8,7 +8,9 @@ one version, `0.0.0` until the first release, which has neither a section nor a 
 of a release that left a file behind are written by hand below.
 
 The next release's entries wait as fragments under `changelog/`, one file a change, in the form of
-the coordinate workspaces, whose tool writes the section from them."""
+the coordinate workspaces, whose tool writes the section from them. The test of the fragments holds
+them to that form and refuses none that `coordinate pr new` takes (finding 3 of the review of
+#229). The bullets that show both are written by hand below."""
 
 import json
 import re
@@ -26,8 +28,10 @@ TAG = re.compile(r"git\+https://git@github\.com/xippios/\.github\.git#v(\d+\.\d+
 FRAGMENT = re.compile(
     r"(?:added|changed|fixed|removed|security|breaking)-[a-z0-9]+(?:-[a-z0-9]+)*\.md"
 )
-# The citations that close a bullet, a record of this repository or a URL each.
-CLOSING = re.compile(r"\((?:(?:ADR-\d{4}|https://[^\s,()]+)(?:, |(?=\))))+\)")
+# A citation in the parentheses that close a bullet.
+CITATION = re.compile(r"ADR-\d{4}|https://[^\s,()]+")
+# A row of this repository, for the bullets below.
+ROW = "https://github.com/xippios/.github/issues/222"
 
 
 def left_behind(version: str, lock: dict, changelog: str, readme: str) -> list[str]:
@@ -53,7 +57,27 @@ def releasing() -> str:
 
 
 def fragments() -> list[Path]:
-    return sorted(path for path in FRAGMENTS.iterdir() if path.name != "README.md")
+    """The files of the folder but its README and a hidden one, which are no fragments."""
+    kept = (path for path in FRAGMENTS.iterdir() if not path.name.startswith("."))
+    return sorted(path for path in kept if path.name != "README.md")
+
+
+def faults(name: str, text: str) -> list[str]:
+    """Where the fragment `name` leaves its form, [] where it keeps it: one bullet that citations
+    close, its notes under it, and no line of more than 120 characters without its URLs."""
+    lines = text.strip().splitlines()
+    notes = [number for number, line in enumerate(lines) if line.startswith("  - ")]
+    bullet = " ".join(lines[: notes[0]] if notes else lines)
+    closing = re.search(r"\(([^()]*)\)$", bullet)
+    cited = closing.group(1).split(",") if closing else [""]
+    widths = [len(re.sub(r"https?://[^\s,()]+", "", line).rstrip()) for line in lines]
+    kept = {
+        "name": FRAGMENT.fullmatch(name),
+        "bullet": bullet.startswith("- ") and all(line.startswith("  ") for line in lines[1:]),
+        "citations": all(CITATION.fullmatch(item.strip()) for item in cited),
+        "width": max(widths, default=0) <= 120,
+    }
+    return [part for part, holds in kept.items() if not holds]
 
 
 # --- the files of a release --------------------------------------------------------------------
@@ -113,14 +137,42 @@ def test_each_fragment_is_one_bullet_that_its_citations_close() -> None:
     """The release refuses a file of another name or another shape. After a release the folder holds
     its README alone."""
     for path in fragments():
-        assert FRAGMENT.fullmatch(path.name), path.name
-        first, *rest = path.read_text().splitlines()
-        assert first.startswith("- "), path.name
-        assert all(line.startswith("  ") for line in rest), path.name
-        bullet = [line for line in (first, *rest) if not line.startswith("  - ")]
-        assert CLOSING.search(" ".join(bullet)), path.name
-        for line in (first, *rest):
-            assert len(re.sub(r"https://[^\s,()]+", "", line)) <= 120, path.name
+        assert faults(path.name, path.read_text()) == [], path.name
+
+
+@pytest.mark.parametrize(
+    "closing",
+    [
+        f"({ROW})",
+        f"(ADR-0002, {ROW})",
+        f"(ADR-C040, {ROW})",
+        f"(C57, {ROW})",
+        f"(§4, §9.2, {ROW})",
+        f"(sdk-core ADR-0065, .github ADR-0001, {ROW})",
+        f"(C57,\n  {ROW},\n  {ROW})",
+        f"({ROW})\n  - Hand-apply: Move the line\n    into `.npmrc` (once).",
+    ],
+)
+def test_a_fragment_closes_with_every_citation_of_the_form(closing: str) -> None:
+    """A record of this repository, a former entry of coordinate-core, a section, a record of
+    another repository by its name, and a URL."""
+    assert faults("added-x.md", f"- A change.\n  {closing}\n") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "left"),
+    [
+        ("new-x.md", f"- A change. ({ROW})\n", ["name"]),
+        ("added-x.md", f"A change. ({ROW})\n", ["bullet"]),
+        ("added-x.md", f"- A change. ({ROW})\n- Another. ({ROW})\n", ["bullet"]),
+        ("added-x.md", "- A change.\n", ["citations"]),
+        ("added-x.md", f"- A change. (row 222, {ROW})\n", ["citations"]),
+        ("added-x.md", f"- A change. ({ROW}) More.\n", ["citations"]),
+        ("added-x.md", f"- {'x' * 119} ({ROW})\n", ["width"]),
+    ],
+)
+def test_a_fragment_out_of_the_form_is_refused(name: str, text: str, left: list[str]) -> None:
+    assert faults(name, text) == left
 
 
 # --- the README --------------------------------------------------------------------------------
