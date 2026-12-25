@@ -1,5 +1,6 @@
 """This repository keeps its design decisions as records under `docs/adr/` (step 1 of .github 0.7.0,
-#217). The first one states the organization's one stack for front ends and JSON contracts (#210).
+#217). The first one states the organization's one stack for front ends and JSON contracts (#210),
+and since its amendment it names no token of the theme (#214, step 1.1, #223).
 
 Each record's status line names the question that decided it. The index, `docs/adr.md` and
 `docs/adr.json`, is what `scripts/adr_index.py` writes from the records' headers, run here as
@@ -17,6 +18,8 @@ README = (ROOT / "README.md").read_text()
 SCRIPT = ROOT / "scripts" / "adr_index.py"
 RECORDS = ROOT / "docs" / "adr"
 STACK = "https://github.com/xippios/coordinate/issues/181"
+COLORS = "https://github.com/xippios/.github/issues/214"
+TOKEN = re.compile(r"@theme|\b(?:primary|secondary|success|danger|warning|info)\b", re.IGNORECASE)
 ISSUE = r"https://github\.com/xippios/[A-Za-z0-9._-]+/issues/\d+"
 STATUS = re.compile(
     rf"Status: [^·]+ · Date: \d{{4}}-\d{{2}}-\d{{2}} · Decided by {ISSUE}(?:, {ISSUE})*(?: · .+)?"
@@ -48,6 +51,21 @@ def test_the_first_record_is_the_stacks() -> None:
     [first] = RECORDS.glob("0001-*.md")
     status = first.read_text().splitlines()[2]
     assert f"Decided by {STACK}" in status.split(" · ")
+
+
+def test_the_stacks_record_carries_its_amendment() -> None:
+    """The status line names the question that amended the record, and one sentence of the text,
+    which opens with `Amended`, names the same question."""
+    [first] = RECORDS.glob("0001-*.md")
+    _title, _blank, status, *rest = first.read_text().splitlines()
+    assert re.search(rf" · Amended \d{{4}}-\d{{2}}-\d{{2}} by {re.escape(COLORS)}(?: · |$)", status)
+    text = " ".join(" ".join(rest).split())
+    assert COLORS in re.findall(rf"(?:\. |- )Amended by ({ISSUE})", text)
+
+
+def test_the_stacks_record_names_no_token_of_the_theme() -> None:
+    [first] = RECORDS.glob("0001-*.md")
+    assert TOKEN.findall(first.read_text()) == []
 
 
 def test_the_index_is_what_the_script_writes_from_the_records() -> None:
