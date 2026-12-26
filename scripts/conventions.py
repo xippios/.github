@@ -63,13 +63,13 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   the run builds on none and judges the whole range, and the job summary says which. A first
   release builds on its own run before alone, where that run judged its whole package too
   (``first_release_built``), and reads no check of the line.
-- ``review`` runs the review on the Messages API with ``claude-opus-5-5``, at effort ``xhigh``
-  (.github#93), within the turn cap of 160, each turn streamed with ``max_tokens`` 64,000
-  (thinking counts against it): the instructions and the documents in the system
+- ``review`` runs the review on the Messages API with ``claude-opus-5-6``, at effort ``xhigh``
+  (.github#211, .github#93), within the turn cap of 160, each turn streamed with ``max_tokens``
+  64,000 (thinking counts against it): the instructions and the documents in the system
   prompt, cached and the same for every pull request of the repository (the pull request's
   coordinates and its range are in the first message), the rest read by the model with three
   read-only tools, ``read_file``, ``list_files`` and ``grep``, and the verdict returned by a
-  call of ``submit_verdict`` (Opus 5.5 refuses a forced ``tool_choice``, so the instructions
+  call of ``submit_verdict`` (Opus 5.6 refuses a forced ``tool_choice``, so the instructions
   ask for it). The verdict, the findings and the usage go to ``--out``, one summary line to
   stdout and ``$GITHUB_STEP_SUMMARY``. ``ANTHROPIC_API_KEY`` holds one key or several, one
   per line, and the review tries them in that order, each on a client of its own (.github#87):
@@ -155,10 +155,11 @@ estimate, which goes to ``--out`` alone. Every key of ``ANTHROPIC_API_KEY``, and
 looks like an Anthropic key or a GitHub token, is redacted from everything it prints or writes.
 
 Exit status: 0 ``ready``, 1 ``not ready``, 2 no verdict (the review could not run, or ended
-without one: no key, an API error, a refusal, a ``max_tokens`` stop, the turn cap) and, for
-``prepare`` and ``range-prepare``, a failure. ``gate`` exits 1 where the check fails without a
-review, ``verdict`` and ``range-verdict`` 1 on ``not ready`` or no verdict, ``range-gate`` 1
-where a read fails, ``range-key`` 1 without a key, and each 0 otherwise.
+without one: no key, an API error, a refusal, a ``max_tokens`` stop, a stop the script does
+not know, the turn cap) and, for ``prepare`` and ``range-prepare``, a failure. ``gate`` exits 1
+where the check fails without a review, ``verdict`` and ``range-verdict`` 1 on ``not ready`` or
+no verdict, ``range-gate`` 1 where a read fails, ``range-key`` 1 without a key, and each 0
+otherwise.
 """
 
 from __future__ import annotations
@@ -188,13 +189,14 @@ if TYPE_CHECKING:
     import anthropic
     import httpx2
 
-# The judge and its effort, as .github#93 decided. A review takes more turns at xhigh than at
-# high, so the turn cap rose with the effort: a review that reaches it ends without a verdict.
-MODEL = "claude-opus-5-5"
+# The judge, as .github#211 moved it, and its effort, as .github#93 decided. A higher effort can
+# make more tool calls, so the turn cap rose with the effort: a review that reaches it ends
+# without a verdict.
+MODEL = "claude-opus-5-6"
 EFFORT = "xhigh"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_TURNS = 160
-# Thinking is always on for Opus 5.5 and counts against it; a max_tokens stop is a lost
+# Thinking is always on for Opus 5.6 and counts against it; a max_tokens stop is a lost
 # review. Streamed: the SDK refuses a non-streaming request it expects to run this long.
 MAX_TOKENS = 64000
 KEY_ENV = "ANTHROPIC_API_KEY"
@@ -226,7 +228,7 @@ READ_TOKEN_ENV = "DOCUMENTS_READ_TOKEN"
 WORKFLOW_TOKEN = "the workflow's token"
 BOTH_TOKENS = f"the workflow's token and {READ_TOKEN_ENV}"
 
-# List prices of claude-opus-5-5 in USD per million tokens; a cache write (5-minute TTL)
+# List prices of claude-opus-5-6 in USD per million tokens; a cache write (5-minute TTL)
 # costs 1.25 times the input price. The cost in the `--out` document is an estimate from
 # these; the summary line, which the job log and the job summary show, carries none
 # (.github#65).
@@ -953,6 +955,8 @@ its state in `earlier`."""
 # What a finding's file is in a range's verdict, where a pull request's says "the pull request".
 RANGE_FILE = "The file, empty when the finding concerns the range as a whole."
 
+# The tools are strict, and Opus 5.6 refuses most keywords in their schemas that are not JSON
+# Schema's, such as `nullable`: a value that may be null is an `anyOf` with null (.github#211).
 VERDICT_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -5102,6 +5106,10 @@ def _loop(
     model, effort = outcome.model, outcome.effort
     sandbox = Sandbox(material.workspace, hidden)
     system = system_prompt(material, max_turns)
+    # The conversation is append-only (.github#211): Opus 5.6 refuses a request that sends a
+    # thinking block back behind another system prompt, other tools or an edited message than it
+    # was written after. The cache marker that moves with the turns is the API's own, set by the
+    # request's `cache_control`, and no message carries one.
     messages: list[dict[str, object]] = [first_message(material)]
     reprompted = False
     # Whether a verdict was answered once for its blocking findings without their quote.
@@ -5146,6 +5154,9 @@ def _loop(
         if stop == "max_tokens":
             outcome.reason = f"the response reached max_tokens ({MAX_TOKENS})"
             return
+        # Any other stop ends the review before a call of the response runs, among them
+        # `schema_enforcement_failed`, where the response does not match a tool's schema
+        # (.github#211).
         if stop not in {"tool_use", "end_turn"}:
             outcome.reason = f"the response stopped with stop_reason {stop}"
             return
