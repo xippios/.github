@@ -525,10 +525,15 @@ export default defineConfig(shared, {
     the description alone against the documents, the title with it where the title is not the
     one judged on a pull request that is no release. Its material is the pull request's `pr.json`, the documents and the findings of
     the run before, with no diff, no log, no lines and no checks, and the judge's instructions
-    say so after a pull request's, with a first message and tools of their own. A finding of
-    that review concerns the description and names no file. Each finding of the run before gets
-    its state, or `kept` where the edit did not touch what it names, and a finding that names a
-    file is always kept, since it is on the range: a kept finding stands as that run gave it,
+    say so after a pull request's, with a first message and tools of their own. Every check of a
+    description stands in the instructions that each review of a pull request gets, so one
+    description gets the same checks in both modes, beside a range and alone
+    (https://github.com/xippios/.github/issues/207): the title and the body by what the documents
+    ask of a pull request, the head's files where the description speaks of them, and a finding
+    on it that names no `file` and no `line`. What the description's run gets after them adds no
+    check, and the script refuses a finding of that run that names a file. Each finding of the run
+    before gets its state, or `kept` where the edit did not touch what it names, and a finding that
+    names a file is always kept, since it is on the range: a kept finding stands as that run gave it,
     blocking where it blocked, after the description's own findings. A finding on the description that
     the edit removed is `fixed`, and one that blocked stops blocking as on every run. Where the
     description is the one judged too, and on a pull request that is no release the title, the
@@ -547,9 +552,15 @@ export default defineConfig(shared, {
     file whatever the opener decided on it, so the next run that judges the range reads a decision
     on a finding that names a file, a push's or an edit's that judges as a push does, and a
     description's run reads a decision on a finding of the description. The comment of a description's run says on its line
-    `Judged:` that it judged the description alone and after which edit, and on a line `Kept:`
-    how many findings of the run before it kept; each kept finding ends in "Kept from the run
-    before.", and under the run before it reads "Kept: finding N above.". The hidden line holds
+    `Judged:` that it judged the description alone and after which edit, on a line `Not read:`
+    that it read no diff, no commit and no check of the range, which a run that judges the range
+    has beside the description, and on a line `Kept:` how many findings of the run before it
+    kept; each kept finding ends in "Kept from the run before.", and under the run before it
+    reads "Kept: finding N above.". Where that run judged the description otherwise than the run
+    before, a line says so and why: `New:` counts the findings that the run before did not give,
+    since each run judges the whole description anew and not the edit alone, and `Blocks now:`
+    counts those that it gave and that did not block there, since each run answers the fixed test
+    (below) anew. The hidden line holds
     the description's findings and the kept ones alike, so a later run reads them as the run
     before on this head, and the run of a first release that judged its whole package stays one
     that a later push builds on. A kept finding shows the quote that its document still holds,

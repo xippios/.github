@@ -575,10 +575,13 @@ def test_the_comment_says_it_judged_the_description_and_what_it_kept() -> None:
         "Judged: the description alone, after an edit of the description, against 2 documents of "
         "`README.md` on `main`."
     )
-    assert lines[5] == (
+    # Where it may judge otherwise than the run before (.github#207, test_both_modes.py).
+    assert lines[5].startswith("Not read:")
+    assert lines[7] == (
         "Kept: 1 finding of the run before on this head, which the edit did not touch, as that "
         "run gave it."
     )
+    assert lines[9].startswith("New: 1 finding, none blocking,")
     assert f"1. **the pull request** {NEW['text']} Blocks: no." in lines
     assert (
         f"2. **{DOCUMENT}** Three departs. `src/pkg/three.py:1`. Blocks: yes. Kept from the run "

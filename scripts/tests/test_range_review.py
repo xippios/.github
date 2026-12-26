@@ -79,9 +79,11 @@ LABELS = ["sdk-usda-psd: docs/conventions.md", "sdk-core: docs/conventions.md"]
 # UNREAD_RELEASE_MESSAGE, its own diff where the package could not be read. Step 5 of .github
 # 0.6.0 changed the instructions, whose item 2 keeps the rule on held commits to the default
 # branch (.github#155), and the three first messages of a first release, which read the tag from
-# the head below the release's version (.github#133).
+# the head below the release's version (.github#133). Step 4 of .github 0.7.1 changed the
+# instructions again: item 3 holds every check of a description that the description's run asks
+# for, and item 5 says when a finding on it is fixed (.github#207).
 PULL_REQUEST_TEXTS = {
-    "INSTRUCTIONS": "95f328f950584ddf12602f5adba4c39289e46596328582a89cf1a1eec632776d",
+    "INSTRUCTIONS": "6ebbfbf7a84515b7dafcf3620ff6a09767ff1360bd08147677bdee6c891e4adc",
     "FIRST_MESSAGE": "638c83c4687ee9d60c56f5c9895836dd0b4cd3141ee8f18194b01caaa5d193ca",
     "RELEASE_MESSAGE": "c8891680e57375b08676e8d571571bb18e6c8eb2d3651bf286246a241e996d27",
     "FIRST_RELEASE_MESSAGE": "33a0fb6f983dabc76b493bd0b1d6c760ce7f1356262b8d5dab12a81c4fd64f27",
@@ -120,8 +122,10 @@ RANGE_TOOLS_DIGEST = "33cabba64756e6fb254d1892e9c7a4674af5e59fdf643aac62d6e17506
 # BUILT_INSTRUCTIONS and RANGE_BUILT_INSTRUCTIONS again: they say which lines answer the second
 # question of the fixed test, and the range's that a carrier keeps the judge's answer. Fix round
 # 1 of #199 changed both again: a carrier's answer speaks of the whole range, and its lines decide.
+# Step 4 of .github 0.7.1 changed BUILT_INSTRUCTIONS again: its limit to what the range changed
+# speaks of a finding on the range, since the description is judged as on every run (.github#207).
 BUILT_TEXTS = {
-    "BUILT_INSTRUCTIONS": "653155d4e9d0fdb4730430bca450608eada7d8d70f0d13533dbcb573238d8503",
+    "BUILT_INSTRUCTIONS": "2aaf7ca627ee337a635d135be70cf983a6c5db14ca9ee3702d9010e1de74e9fe",
     "BUILT_MESSAGE": "ea3abc826cc8d96ad90eb3ea4f9aa4613226361027aee1e628dac4773729def7",
     "BUILT_EARLIER_MESSAGE": "f07b3e555cd84192376acc02788f258dee319756f4c984cf635c2db84b1845ba",
     "RANGE_BUILT_INSTRUCTIONS": "6c0531e1b21367df49a4d6d118dced80e03e3fa84257b374e7ffea2276db7f6b",
