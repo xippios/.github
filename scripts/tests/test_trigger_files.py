@@ -9,11 +9,12 @@ job, the name of the event and the switch `WORKFLOW_CONVENTIONS`, so a pull requ
 review of the pull request alone, any other event the range alone, and `off` neither. Its jobs
 pass the key alone, as a repository that reads no private document takes the file, and the prose
 beside it shows the line that a workspace with private documents adds, filled from its own secret
-(step 6.2 of .github 0.5.0, .github#149). The callers of today, a root's `gates.yml` and a
-source's `organization.yml`, call as before. The entries of `spelling.yml` and `adr-index.yml`
-name the trigger file of the check's own name as their caller, and a `gates.yml` only for a
-repository that has not taken the trigger files (.github#141), the entry of `adr-index.yml` with
-an `organization.yml` beside it, since no `organization.yml` called `spelling.yml`."""
+(step 6.2 of .github 0.5.0, .github#149). In a repository that has not taken the trigger files, a
+root's `gates.yml` or a source's `organization.yml` calls as before, and the README names the two
+for no other repository (.github#141, .github#194). The entries of `spelling.yml` and
+`adr-index.yml` name the trigger file of the check's own name as their caller, and so does the
+entry of `conventions.yml` where it says who passes the key. The entry of `spelling.yml` names no
+`organization.yml`, since none called it."""
 
 import re
 from pathlib import Path
@@ -64,6 +65,11 @@ def entry(name: str) -> str:
     """The README's entry of the workflow `name`, as one line."""
     section = README.split(f"\n- **`.github/workflows/{name}`**", 1)[1]
     return " ".join(section.split("\n- **`.github/workflows/", 1)[0].split())
+
+
+def sentences(text: str) -> list[str]:
+    """The sentences of a text, a part that ends in a colon counted as one."""
+    return re.split(r"(?<=[.:])\s+", " ".join(text.split()))
 
 
 # --- the reader --------------------------------------------------------------------------
@@ -318,7 +324,7 @@ def test_the_entry_names_the_trigger_file_as_the_caller(name: str, before: str) 
     assert caller in text
     named = [
         sentence
-        for sentence in re.split(r"(?<=[.:])\s+", text)
+        for sentence in sentences(text)
         if "`gates.yml`" in sentence or "`organization.yml`" in sentence
     ]
     assert named
@@ -333,11 +339,38 @@ def test_the_entry_names_the_trigger_file_as_the_caller(name: str, before: str) 
     assert "A `gates.yml` calls it as a job" not in text
 
 
-def test_the_readme_keeps_the_callers_of_today() -> None:
+def test_the_readme_names_an_old_caller_only_before_the_trigger_files() -> None:
+    """Each sentence of the README that names a `gates.yml` or an `organization.yml` speaks of a
+    repository that has not taken the trigger files (.github#194)."""
+    named = [text for text in sentences(README) if re.search(r"(?:gates|organization)\.yml", text)]
+    assert named
+    for sentence in named:
+        before = r"(?:not taken|until their repository takes) the trigger files"
+        assert re.search(before, sentence), sentence
+
+
+def test_the_entry_of_the_review_names_the_trigger_file_that_passes_the_key() -> None:
+    """The sentence on a secret with one key names the caller of today (.github#194)."""
+    text = entry("conventions.yml")
+    [passing] = [part for part in sentences(text) if part.startswith("A secret with")]
+    assert "trigger file `conventions.yml`" in passing
+
+
+def test_the_wiring_opens_with_the_trigger_files() -> None:
+    """The first paragraph names them before the callers of a repository without them
+    (.github#194)."""
+    first = WIRING.strip().split("\n\n", 1)[0]
+    assert first.index("trigger file") < first.index("gates.yml") < first.index("organization.yml")
+
+
+def test_the_readme_keeps_the_callers_before_the_trigger_files() -> None:
     flat = " ".join(WIRING.split())
     assert (
         "A `gates.yml` and an `organization.yml` call the workflows as before until their "
         "repository takes the trigger files with an adoption" in flat
     )
-    assert "The jobs of a `gates.yml` or an `organization.yml` carry no `if:`" in flat
+    assert (
+        "In a repository that has not taken the trigger files, the jobs of its `gates.yml` or its "
+        "`organization.yml` carry no `if:`" in flat
+    )
     assert "on `off` neither job calls its workflow" in flat

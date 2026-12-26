@@ -1191,7 +1191,7 @@ def test_the_readme_lays_out_the_keys_of_the_secret() -> None:
     the review again on the next, and the summary line names the key that served
     (.github#87)."""
     section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
-    section = section.split("**`.github/workflows/site-tests.yml`**", 1)[0]
+    section = section.split("**`.github/workflows/adr-index.yml`**", 1)[0]
     text = " ".join(section.split())
     assert "one key or several, one per line" in text
     assert "starts again from its first turn on the next key" in text
@@ -1228,7 +1228,7 @@ def test_the_readme_and_the_docstring_name_the_judge_the_script_runs() -> None:
     """The README's sentence on the judge and on the turn cap and the script's docstring name
     the model, the effort and the turn cap that the script runs with (.github#93)."""
     section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
-    section = section.split("**`.github/workflows/site-tests.yml`**", 1)[0]
+    section = section.split("**`.github/workflows/adr-index.yml`**", 1)[0]
     for text in (section, fr.__doc__):
         flat = " ".join(text.replace("`", "").split())
         assert f"{fr.MODEL}, at effort {fr.EFFORT}" in flat
@@ -1243,7 +1243,7 @@ def test_the_job_times_out_after_45_minutes_and_the_texts_say_so() -> None:
     assert "    timeout-minutes: 45\n" in WORKFLOW
     assert "timeout-minutes: 30" not in WORKFLOW
     section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
-    section = section.split("**`.github/workflows/site-tests.yml`**", 1)[0]
+    section = section.split("**`.github/workflows/adr-index.yml`**", 1)[0]
     text = " ".join(section.split())
     assert "The job times out after 45 minutes" in text
     assert "the time of 160 turns on one key" in text
@@ -1337,7 +1337,7 @@ def test_the_readme_lays_out_the_read_token_and_its_caller() -> None:
     alone, and the README names no caller's secret `DOCUMENTS_READ_TOKEN`: a trigger file fills
     the workflows' secret of that name from its workspace's own (.github#149)."""
     section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
-    section = section.split("**`.github/workflows/site-tests.yml`**", 1)[0]
+    section = section.split("**`.github/workflows/adr-index.yml`**", 1)[0]
     flat = " ".join(section.split())
     assert "`DOCUMENTS_READ_TOKEN`" in flat
     # The name is the workflow's own secret, which a caller fills from its own (finding 1 of the
@@ -1796,7 +1796,7 @@ def test_the_next_run_reads_the_run_the_comment_carries(tmp_path: Path) -> None:
 
 def test_the_readme_lays_out_the_run_before() -> None:
     section = README.split("**`.github/workflows/conventions.yml`**", 1)[1]
-    section = section.split("**`.github/workflows/site-tests.yml`**", 1)[0]
+    section = section.split("**`.github/workflows/adr-index.yml`**", 1)[0]
     text = " ".join(section.split())
     assert "the run before" in text
     assert "fixed, decided by the opener or open" in text

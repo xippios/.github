@@ -211,7 +211,6 @@ def test_the_test_reads_every_workflow_file() -> None:
         "conventions-range.yml",
         "conventions.yml",
         "release.yml",
-        "site-tests.yml",
         "spelling.yml",
     }
 

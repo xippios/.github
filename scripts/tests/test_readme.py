@@ -14,6 +14,8 @@ protection either (.github#125).
 The entry of each workflow opens with one short paragraph of one form, its parts in one order:
 what it checks, with its check, the events it runs on, what the calling file hands over, its
 permissions, and the variable that switches it, or that none does (step 2.1 of .github 0.5.0).
+The paragraph after the entries names an action only while a workflow uses it (step 1 of
+.github 0.7.1).
 
 The section on the forms names both ways a form arrives: as the pull request of the workspace's
 adoption run, and as the pull request of a branch whose worktree `coordinate worktree add` made in
@@ -60,7 +62,6 @@ EVENTS = {
     "conventions-range.yml": "a push to `main` and on a dispatch",
     "conventions.yml": "a pull request's opening, push, reopening and edit",
     "release.yml": "a push to `main` that changes `package.json` and on a dispatch",
-    "site-tests.yml": "a pull request and on a push to `main`",
     "spelling.yml": "a pull request's opening, push and reopening",
 }
 SWITCHES = {
@@ -69,7 +70,6 @@ SWITCHES = {
     "conventions-range.yml": "WORKFLOW_CONVENTIONS",
     "conventions.yml": "WORKFLOW_CONVENTIONS",
     "release.yml": None,
-    "site-tests.yml": None,
     "spelling.yml": "WORKFLOW_SPELLING",
 }
 # The checks of the workflows that no file calls, which the table of the wiring leaves out.
@@ -223,6 +223,19 @@ def test_no_workflow_states_a_known_gap_a_bypass_or_a_cost(name: str) -> None:
     flat = " ".join((WORKFLOWS / name).read_text().split()).lower()
     for text in UNSTATED:
         assert text not in flat, text
+
+
+def test_the_readme_names_only_the_setup_actions_that_a_workflow_uses() -> None:
+    """An action whose last workflow left stands in the README no more, as `setup-php` did
+    (.github#143)."""
+    used = {
+        action
+        for name in FILES
+        for action in re.findall(r"uses: [\w.-]+/(setup-[a-z]+)@", (WORKFLOWS / name).read_text())
+    }
+    named = set(re.findall(r"`(setup-[a-z]+)`", README))
+    assert named
+    assert named <= used
 
 
 # --- the entries of the workflows --------------------------------------------------------
