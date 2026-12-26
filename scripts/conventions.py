@@ -553,6 +553,22 @@ PARENTLESS_LINE = (
     "Built on: nothing. Without a release tag a run judges one commit's own change and builds on "
     "no run before."
 )
+# The instructions ask a description's run and a run that judges the range for the same checks of a
+# description (.github#207). Where the two may still differ, the comment of the description's run
+# says why: what it did not read, on every such comment, and then a finding that the run before did
+# not give and one that did not block there.
+NOT_READ_LINE = (
+    "Not read: the range's diff, its commits and its checks. A run that judges the range has them "
+    "beside the description, so it may find in the same description what this run did not."
+)
+NEW_LINE = (
+    "New: {count}, {blocking} blocking, that the run before did not give. The edit brought {them}, "
+    "or the run before let {them} pass: each run judges the whole description anew."
+)
+BLOCKS_NOW_LINE = (
+    "Blocks now: {count} of the run before that did not block there. Each run answers the test of "
+    "the quote anew, and the answers of this run stand under {them}."
+)
 # The key of the hidden line of a run that judged every commit from the first one, a first
 # release's, on which a later run of that release builds (step 4 of .github 0.6.0, .github#177).
 # A run of the form before carries none and judged no such range.
@@ -637,17 +653,25 @@ at most {max_turns} turns, one turn being one response of yours.
    anywhere in its range counts. So a finding that blocked on the run before does not stop
    blocking by this answer alone. The comment shows the three answers under the quote, so
    answer a like case alike on every pull request.
-3. Judge the description (`body` in `{review}/pr.json`) by what the documents ask of a
-   pull request, where they ask anything: its sections, its decisions, its proof. Read the
-   `ci` result from `{review}/checks.json`; a `ci` still pending, or a file that reports
-   no result, is no finding, since `ci` is required on its own.
+3. Judge the description, the title and the body of the pull request (`title` and `body` in
+   `{review}/pr.json`), by what the documents ask of a pull request, where they ask
+   anything: its sections, its decisions, its proof. Read the head's files in the working
+   directory where the description speaks of them. A finding on the description concerns the
+   pull request as a whole: its `file` is empty and its `line` null, and `written` of item 2
+   answers whether the description itself breaks the rule. Judge the whole description on
+   every review alike, against each thing that the documents ask of one, whether the review
+   judges a range beside it or the description alone, so that one description gets the same
+   findings either way. Read the `ci` result from `{review}/checks.json`; a `ci` still
+   pending, or a file that reports no result, is no finding, since `ci` is required on its
+   own.
 4. Never read `.git/`, `.envrc`, `.env` or anything outside the working directory, and
    never quote a value that looks like a key or a token.
 5. Where the first message names a run before this one, `{review}/earlier.json` holds its
    findings, numbered from 1, each with `file_changed`, whether its file changed since the
    head that run judged, and the opener's decisions on the pull request, which are material
    too. Give each of those findings one state in `earlier`: `fixed` where the head no longer
-   holds what it names, `decided` where a decision of the opener answers it, `open` where it
+   holds what it names, or, of a finding on the description, where the description now mends
+   it, `decided` where a decision of the opener answers it, `open` where it
    still stands. An open one is judged again: it is also a finding of this review, and
    `finding` names that finding's number, counted from 1. A decision of the opener settles a
    finding that did not block. It never settles a finding that blocked by itself: that one is
@@ -742,9 +766,9 @@ BUILT_INSTRUCTIONS = """
 This review builds on an earlier run, which the first message names with the commit it judged.
 Everything up to that commit was judged by that run and is not judged again: the range is the
 commits after that commit to the head, and `{review}/diff.patch` and `{review}/log.txt` hold
-them alone. Read the files around a change where you need their context, but a finding concerns
-what the range changed, or a document it leaves stale. The description and the checks are
-judged as on every run. Where the first message names findings of the runs before,
+them alone. Read the files around a change where you need their context, but a finding on the
+range concerns what it changed, or a document it leaves stale. The description and the checks
+are judged as on every run. Where the first message names findings of the runs before,
 `{review}/earlier.json` holds them, and you give each of them its state as item 5 says. The
 lines that answer `written` of item 2 for a new finding are those of the commits after that
 commit, so a line written up to it, which that run judged, is no line that the range wrote. For
@@ -769,19 +793,18 @@ decisions on the pull request. Give each of them its state in `earlier`."""
 # A review of the description alone, after an edit at the head that the run before judged (step 6
 # of .github 0.6.0): its instructions are those above with this paragraph after them, its first
 # message and its tools its own, so the texts of every other review stay word for word as they are.
+# The paragraph says what this review leaves out and what `kept` is, and asks for no check of the
+# description: item 3 above holds each one, so a review of the range asks for it too (.github#207).
 DESCRIPTION_INSTRUCTIONS = """
 This review judges the description alone, after an edit of the pull request that the first
 message names. The run before judged this very head, its range, its description and its checks:
 nothing of the range or of the checks is judged again, and `{review}` holds no diff, no log and
-no checks, so item 1 does not apply. Judge the title and the body in `{review}/pr.json` as item 3
-says, reading the head's files in the working directory where the description speaks of them. A
-finding of this review concerns the description: its `file` is empty and its `line` null, and
-`written` of item 2 answers whether the description itself breaks the rule. Give each finding of
-the run before in `{review}/earlier.json` its state as item 5 says, or `kept` where the edit did
-not touch what it names: a finding that names a file is on the range and is always `kept`, and so
-is one on a commit or on the checks. A kept finding stands as the run before gave it, blocking
-where it blocked: do not give it again as a finding of this review, and its `finding` is null. A
-finding on the description that the edit removed is `fixed`.
+no checks, so item 1 does not apply. Judge the description as item 3 says: every finding of this
+review is one on the description. Give each finding of the run before in `{review}/earlier.json`
+its state as item 5 says, or `kept` where the edit did not touch what it names: a finding that
+names a file is on the range and is always `kept`, and so is one on a commit or on the checks. A
+kept finding stands as the run before gave it, blocking where it blocked: do not give it again as
+a finding of this review, and its `finding` is null.
 """
 
 DESCRIPTION_MESSAGE = """\
@@ -6302,6 +6325,48 @@ def no_verdict(result: object) -> str:
     )
 
 
+def differing_lines(
+    findings: Sequence[Mapping[str, object]], earlier: Mapping[str, object]
+) -> list[str]:
+    """The comment's lines where a description's run judged otherwise than the run before.
+
+    ``findings`` are the comment's, and ``earlier`` the run before as ``earlier_outcome`` gives
+    it. A finding is new where it is not kept and carries none of that run's as open. A finding
+    of that run that did not block blocks now where the finding that carries it does, by this
+    run's own answers of the fixed test (.github#207).
+    """
+    carriers = carried_findings(earlier)
+    new = [
+        finding
+        for number, finding in enumerate(findings, 1)
+        if finding.get(KEPT) is not True and number not in carriers
+    ]
+    blocking = {number for number, finding in enumerate(findings, 1) if finding.get("blocking")}
+    blocks_now = sum(
+        1
+        for item in earlier.get("findings") or []
+        if item.get("state") == "open"
+        and not item.get("blocking")
+        and item.get("finding") in blocking
+    )
+    lines = []
+    if new:
+        lines.append(
+            NEW_LINE.format(
+                count=_counted(len(new)),
+                blocking=sum(1 for finding in new if finding.get("blocking")) or "none",
+                them="it" if len(new) == 1 else "them",
+            )
+        )
+    if blocks_now:
+        lines.append(
+            BLOCKS_NOW_LINE.format(
+                count=_counted(blocks_now), them="it" if blocks_now == 1 else "them"
+            )
+        )
+    return lines
+
+
 def verdict_comment(
     result: Mapping[str, object],
     repo: str,
@@ -6332,11 +6397,13 @@ def verdict_comment(
     A review of the description alone after an edit (``edit`` of its ``range``, step 6 of .github
     0.6.0) says so on ``Judged:`` and how many findings it kept on a line ``Kept:``, and each kept
     finding ends in its words; its hidden line says that the run judged a first release's whole
-    package where the run before did. A run of a pull request records the commit it answered
-    (.github#145). ``run`` is the link of the run that writes the comment, and ``replaced`` the run
-    of the comment it replaces, whose runs it keeps with that run's own, a line each, oldest first,
-    each with its findings in a collapsed block (fix round 1 of #205), within ``COMMENT_BYTES``:
-    the oldest runs first as their line alone, and then left out and counted (.github#132).
+    package where the run before did. Its line ``Not read:`` says what of the pull request it did
+    not read, and the lines of ``differing_lines`` where it judged otherwise than the run before
+    (.github#207). A run of a pull request records the commit it answered (.github#145). ``run`` is
+    the link of the run that writes the comment, and ``replaced`` the run of the comment it
+    replaces, whose runs it keeps with that run's own, a line each, oldest first, each with its
+    findings in a collapsed block (fix round 1 of #205), within ``COMMENT_BYTES``: the oldest runs
+    first as their line alone, and then left out and counted (.github#132).
     """
     commit = f"https://github.com/{repo}/commit/{head}"
     findings = [f for f in result.get("findings") or [] if isinstance(f, dict)]
@@ -6436,6 +6503,9 @@ def verdict_comment(
     lines = [CHECK_MARKERS[0], lead, "", f"Judged: {what}{against}."]
     if built_line is not None:
         lines += ["", built_line]
+    earlier = result.get("earlier") if isinstance(result.get("earlier"), dict) else {}
+    if edit is not None:
+        lines += ["", NOT_READ_LINE]
     kept = sum(1 for finding in findings if finding.get(KEPT) is True)
     if edit is not None and kept:
         them = "it" if kept == 1 else "them"
@@ -6446,6 +6516,9 @@ def verdict_comment(
                 f"touch, as that run gave {them}."
             ),
         ]
+    if edit is not None:
+        for line in differing_lines(findings, earlier):
+            lines += ["", line]
     if findings:
         lines.append("")
     for number, finding in enumerate(findings, 1):
@@ -6469,7 +6542,6 @@ def verdict_comment(
         test = quote_test_line(finding)
         if test:
             lines.append(f"{under}{test}")
-    earlier = result.get("earlier") if isinstance(result.get("earlier"), dict) else {}
     before_head = earlier.get("head")
     if isinstance(before_head, str) and SHA.fullmatch(before_head):
         before = [f for f in earlier.get("findings") or [] if isinstance(f, dict)]
