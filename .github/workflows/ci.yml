@@ -12,7 +12,7 @@ jobs:
   spelling:
     uses: ./.github/workflows/spelling.yml
     with:
-      paths: README.md .github scripts
+      paths: README.md .github scripts docs CHANGELOG.md changelog tsconfig.json prettier.config.js eslint.config.js package.json ruff.toml
 
   ci:
     name: ci

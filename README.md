@@ -9,9 +9,7 @@ workflows that a repository calls as jobs, and the records of its design decisio
 `conventions.yml`, the conventions review by mode on each repository's own documents, from
 coordinate-core 0.6.4 (C57 as amended by coordinate-core#364, .github#32); `adr-index.yml`
 checks a repository's index of its decision records. The conventions
-review keeps its place beside the reviewer for good (C57). The sites of the web workspace call
-`site-tests.yml`, which runs a site's suite through the host xippios-web, from web-template
-0.1.0 (https://github.com/xippios/.github/issues/30).
+review keeps its place beside the reviewer for good (C57).
 
 Names: created as `xippios/.github`, renamed `xippios/sdk-gates` on 2026-10-27 and back to
 `.github` on 2026-10-30 for the coordinate workspaces (coordinate-core plan §11.2); the
@@ -423,7 +421,8 @@ export default defineConfig(shared, {
     No output carries a key: the script redacts every key of the secret, whatever its form,
     from all it prints and writes, and
     the PR comment says nothing of keys. A secret with one key reviews as before, and a
-    caller's `gates.yml` passes the secret as it did.
+    caller's trigger file `conventions.yml` passes the secret by name, however many keys it
+    holds.
   - **The run before** (https://github.com/xippios/.github/issues/95): `prepare` reads the
     check's last comment on the pull request before the Verdict step rewrites it: the
     workflow token's, which `gh` names `github-actions`, opening with the check's marker. Its
@@ -972,57 +971,6 @@ export default defineConfig(shared, {
     permissions it grants, the secret `ANTHROPIC_API_KEY`, release tags `v` and a version on
     the commits a release ships, and a merge commit of each step's pull request on the default
     branch, which the gate reads. Without the key the check fails.
-- **`.github/workflows/site-tests.yml`** runs a site's suite through the host xippios-web, the
-  only test harness of the web platform, check `tests / tests`. It runs on a pull request and
-  on a push to `main`, the events of the `ci.yml` that web-template renders into a site, which
-  calls it as the job `tests`. The calling file hands over the input `site`, the site's key,
-  and the secret `WEB_READ_TOKEN`, the organization's token that reads xippios-web and the sites
-  it requires, both required. Permissions: `contents: read`. No variable switches it.
-
-  A site's caller:
-
-  ```yaml
-  tests:
-    uses: xippios/.github/.github/workflows/site-tests.yml@main
-    with:
-      site: didaskalu
-    secrets:
-      WEB_READ_TOKEN: ${{ secrets.WEB_READ_TOKEN }}
-  ```
-
-  - **The site at its commit**: the job checks the site out at the commit of the caller's event
-    and the host at `main`. It names that commit the branch `site-tests` of the site's checkout,
-    since a Composer `vcs` repository reads a local clone's branches, and requires
-    `xippios/web-<site>:dev-site-tests` into the host through such a repository, with
-    `--update-with-dependencies`. The host's other packages stay as its lock has them.
-  - **The suite**: the job copies `.env.example` to `.env` where the host has none, generates a
-    key and runs `php artisan test --testsuite=<site>`, whose pages render without the Vite
-    build, since the host's `Tests\TestCase` calls `withoutVite()`. Where the site has
-    `tests/Browser`, it then builds the host's assets with `npm ci --ignore-scripts` and
-    `npm run build` (https://github.com/xippios/.github/issues/69): the host's `vite.config.js`
-    takes the site's entries from `vendor/xippios/web-<site>`, where the require put the site,
-    and the host's layout loads them from `public/build/manifest.json`, without which a site's
-    page answers 500. No install script of a package runs, as the host's `.npmrc` also sets it.
-    Then it runs `php artisan dusk --testsuite=<site>` with the runner's Chrome and its driver
-    against the host served by `php artisan serve` at `APP_URL` `http://127.0.0.1:8000`,
-    Laravel's recipe for Dusk on GitHub Actions. Where the site has no `tests/Browser`, no npm
-    runs and a notice says that Dusk does not run. The suites are the host's, one per site in its
-    `phpunit.xml` and `phpunit.dusk.xml`, from xippios-web 0.1.0.
-  - **The checks before**: an empty secret fails the check and names it. A pull request from a
-    fork never gets the secret, so it fails there. A key that web-template's `copier.yml` would
-    refuse fails, and so does a site whose `composer.json` names another package than
-    `xippios/web-<site>`.
-  - **The token** reaches two steps only: the host's checkout, which keeps no credential, and
-    Composer's resolution, which gets the token in `COMPOSER_AUTH`, never on disk, and runs
-    with `--no-scripts`, since the host's scripts boot the application, which runs the site's
-    code, and `--no-plugins`, since a plugin the host allows runs inside Composer. The skipped
-    scripts, package discovery among them, the plugins the host allows, the suite, the build and
-    Dusk run after it, without the token. The build needs none: the host's `package-lock.json`
-    takes every package from the public npm registry, and its `.npmrc` names no registry and no
-    credential.
-
-  PHP 8.4 and Composer 2.11.1 come from setup-php, and Node 22, the version the host's own
-  `ci.yml` builds with, from setup-node, with no cache. The job times out after 20 minutes.
 - **`.github/workflows/adr-index.yml`** checks that a repository's index of its architecture
   decision records is current, check `adr-index / adr-index`: `docs/adr.md` and `docs/adr.json`
   must be what the repository's own `scripts/adr_index.py` writes from the records in
@@ -1060,22 +1008,23 @@ export default defineConfig(shared, {
 
   The checkout keeps no token, and the job times out after 5 minutes.
 - **`.github/workflows/ci.yml`** checks this repository itself, check `ci`: ruff, the scripts'
-  tests, actionlint and the spelling of `README.md`, `.github` and `scripts`. It runs on every
-  pull request of this repository and on a push to `main`. No file calls it, since it is no
-  reusable workflow. Permissions: `contents: read`. No variable switches it.
+  tests, actionlint and the spelling of its documents, workflows, scripts and configuration
+  files. It runs on every pull request of this repository and on a push to `main`. No file calls
+  it, since it is no reusable workflow. Permissions: `contents: read`. No variable switches it.
 
   The job `ci` runs ruff 0.17.1, the rev of the templates' `ruff-pre-commit` hook, the scripts'
   tests on a pinned pytest (with the review's `anthropic` 2.3.0 and `spelling.yml`'s codespell;
   a fake client and no key), and actionlint with the runner's shellcheck on every
-  `run:` script, and times out after 15 minutes. It calls `spelling.yml` over `README.md`,
-  `.github` and `scripts` as the job `spelling`, and `ci` runs where that job failed too and
-  fails at its last step where it did not pass, since a job that a failed need skips reports
-  as skipped, which passes: so `ci` passes only where both pass. `ci` counts a `spelling` job
-  that did not run as not passed, so the switch `WORKFLOW_SPELLING` is for callers. The one test of
-  `site-tests.yml` that requires a site with the real Composer uses the runner's PHP and
-  Composer, and is skipped elsewhere without them. The tests of the shared files install the
-  package into a sample project on the runner's Node and npm, take the tools from the npm registry
-  at the versions of `package-lock.json`, and are skipped only where Node or npm is missing.
+  `run:` script, and times out after 15 minutes. It calls `spelling.yml` as the job `spelling`,
+  over `README.md`, `.github`, `scripts`, `docs`, `CHANGELOG.md` and `changelog`, and over the
+  root's `tsconfig.json`, `prettier.config.js`, `eslint.config.js`, `package.json` and `ruff.toml`.
+  It leaves out `package-lock.json`, which npm writes. `ci` runs where the job `spelling` failed too
+  and fails at its last step where that job did not pass, since a job that a failed need skips
+  reports as skipped, which passes: so `ci` passes only where both pass. `ci` counts a `spelling`
+  job that did not run as not passed, so the switch `WORKFLOW_SPELLING` is for callers. The tests of
+  the shared files install the package into a sample project on the runner's Node and npm, take
+  the tools from the npm registry at the versions of `package-lock.json`, and are skipped only
+  where Node or npm is missing.
 - **`.github/workflows/release.yml`** tags a release of this repository and publishes its GitHub
   release, as the workspace's repositories release, check `release`. It runs on a push to `main`
   that changes `package.json` and on a dispatch. No file calls it, since it is no reusable workflow.
@@ -1107,16 +1056,16 @@ export default defineConfig(shared, {
 Every action in the workflows is pinned to a commit SHA with its version in a comment, written as
 the action's own tags write it, with or without the `v`. It is the one comment a workflow file of
 this repository carries: what a workflow does, and why, stands in this README. `setup-uv` installs
-a pinned uv and `setup-php` a pinned Composer, the review runs a pinned `anthropic`, and the
-spelling check a pinned codespell.
+a pinned uv, the review runs a pinned `anthropic`, and the spelling check a pinned codespell.
 
 ## Wiring and check contexts
 
 The reusable workflows carry `on: workflow_call` alone (C58, 2026-11-03): a repository calls
-them as jobs from a workflow of its own beside `ci.yml`, a coordinate root's
-`.github/workflows/gates.yml` or an sdk source's `organization.yml`, and a site calls
-`site-tests.yml` from the `ci.yml` that web-template renders. On this repository's own pull
-requests only `spelling.yml` runs, called by `ci.yml`.
+them as jobs from workflows of its own beside `ci.yml`, one trigger file for each check (the
+trigger files, below). A repository that has not taken the trigger files calls them from one
+workflow, a coordinate root's `.github/workflows/gates.yml` or an sdk source's
+`organization.yml`. On this repository's own pull requests only `spelling.yml` runs, called by
+`ci.yml`.
 
 From coordinate-core 0.7.6 and sdk-template 0.3.4 on, the caller of `spelling.yml`,
 `conventions.yml` and `adr-index.yml` runs on `pull_request` with the types `opened`,
@@ -1128,10 +1077,11 @@ trigger file `conventions.yml` on all four. A caller runs on no label (C57):
 GitHub starts a workflow on a label of any name and reports a head's checks from its newest
 run, so the run of a label could stand for the head. A label set
 after the opening, `release` among them, counts from the next push or edit, whose run judges as
-the run of a push does where the label changed the kind of pull request. The jobs of a
-`gates.yml` or an `organization.yml` carry no `if:`, so each run reports every check: the
-review's gate decides in its own condition, under `conventions.yml` above, and the check
-`conventions / conventions` reports skipped and passing on a pull request that condition skips
+the run of a push does where the label changed the kind of pull request. In a repository that has
+not taken the trigger files, the jobs of its `gates.yml` or its `organization.yml` carry no `if:`,
+so each run reports every check. In both wirings the review's gate decides in its own condition,
+under `conventions.yml` above, and the check `conventions / conventions` reports skipped and
+passing on a pull request that condition skips
 (https://github.com/xippios/.github/issues/47) or that the Gate passes without a review
 (https://github.com/xippios/.github/issues/172).
 
@@ -1144,7 +1094,6 @@ review's gate decides in its own condition, under `conventions.yml` above, and t
 | `conventions-range.yml` | `range` | `range / range` |
 | `conventions-range.yml` | `range` | `range / gate` |
 | `adr-index.yml` | `adr-index` | `adr-index / adr-index` |
-| `site-tests.yml` | `tests` | `tests / tests` |
 
 A context joins the caller's job id and the callee's job name, so a required check names the
 slash-joined context and a caller keeps the job ids above. The caller passes the review its
@@ -1263,7 +1212,7 @@ switch (https://github.com/xippios/.github/issues/111, as the human amended it o
 GitHub reads the calling repository's variable over the organization's, a called workflow reads
 its caller's, and the workflow is on where neither sets one. Only `off` switches it off, compared without case,
 and any other value leaves it on. Of the workflows of this repository, four carry a switch and
-three never do.
+two never do.
 
 - **A switch**: `spelling.yml` and `adr-index.yml` carry theirs in their job's condition,
   `vars.WORKFLOW_SPELLING != 'off'` and `vars.WORKFLOW_ADR_INDEX != 'off'`, so on `off` no runner
@@ -1271,12 +1220,11 @@ three never do.
   `conventions-range.yml`, carry its switch `WORKFLOW_CONVENTIONS` in the trigger file
   `conventions.yml` above, in the condition of each of its two jobs, so on `off` neither is called
   and `conventions / conventions` reports nothing.
-- **No switch**: `site-tests.yml` and `ci.yml` carry no switch and get none, since they prove a
-  change before it merges. `release.yml` carries none either, since it tags a release that has
-  merged. None of the three reads a variable, so no value of a repository or of the organization
-  skips them. Such a workflow goes by a pull request that removes its file. `ci.yml`
-  calls `spelling.yml`, and `ci` fails where this repository's switch skips that job (the entry
-  of `ci.yml`, above).
+- **No switch**: `ci.yml` carries no switch and gets none, since it proves a change before it
+  merges. `release.yml` carries none either, since it tags a release that has merged. Neither of
+  the two reads a variable, so no value of a repository or of the organization skips it. Such a
+  workflow goes by a pull request that removes its file. `ci.yml` calls `spelling.yml`, and `ci`
+  fails where this repository's switch skips that job (the entry of `ci.yml`, above).
 
 ## Running the checks locally
 
@@ -1379,6 +1327,11 @@ question that decides it is closed,
 `coordinate adr new --worktree <path> --title "…" --question <ref>` writes the record with its
 number and its status line, and the index with it. The context, the decision and the
 consequences are written by hand.
+
+A record is amended once the question that amends it is closed.
+`coordinate adr amend ADR-NNNN --worktree <path> --question <ref>` writes the amendment on the
+status line, and the index with it. The change of the text is written by hand, with a sentence that
+opens with `Amended` and names the question.
 
 The index is `docs/adr.md` for people and `docs/adr.json` for machines, and no one edits either by
 hand. After a change of a record's title or status line, `python3 -I scripts/adr_index.py` writes
