@@ -1,10 +1,10 @@
 """The spelling check (C79, coordinate-core 0.5.1 step 4, .github#18): `spelling.yml` runs a pinned
 codespell with its en-GB_to_en-US dictionary over the paths its caller names, wherever C79 reaches:
-hidden directories, possessives and identifiers included. This repository's `ci` calls it over
-`README.md`, `.github` and `scripts`, and two tests here run it over `docs` (.github#221) and over
-`CHANGELOG.md` with `changelog` (step 3 of .github 0.7.0). The tests run the workflow's own step,
-with `uvx` replaced by the codespell of the test environment, which must be the version the
-workflow pins."""
+hidden directories, possessives and identifiers included. This repository's `ci` calls it over the
+README, `.github`, `scripts`, `docs`, the changelog with its fragments and five configuration
+files at the root (.github#221). The tests run the workflow's own step, with `uvx` replaced by the
+codespell of the test environment, which must be the version the workflow pins, over checkouts
+shaped by hand."""
 
 import os
 import re
@@ -20,6 +20,21 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SPELLING = (WORKFLOWS / "spelling.yml").read_text()
 CI = (WORKFLOWS / "ci.yml").read_text()
+# Each path that the job `spelling` of ci.yml names, with a file that a test plants there. The job
+# does not name `package-lock.json`, which npm writes.
+CI_PATHS = {
+    "README.md": "README.md",
+    ".github": ".github/workflows/ci.yml",
+    "scripts": "scripts/names.py",
+    "docs": "docs/adr/0001-one-stack.md",
+    "CHANGELOG.md": "CHANGELOG.md",
+    "changelog": "changelog/README.md",
+    "tsconfig.json": "tsconfig.json",
+    "prettier.config.js": "prettier.config.js",
+    "eslint.config.js": "eslint.config.js",
+    "package.json": "package.json",
+    "ruff.toml": "ruff.toml",
+}
 
 # The British spellings the tests plant; the inline ignores keep this file out of the check.
 ORG_GB = "organisation"  # codespell:ignore
@@ -49,12 +64,9 @@ def step(name: str) -> str:
     return "\n".join(script) + "\n"
 
 
-def check(
-    tmp_path: Path, paths: str, ignore_words: str = "cancelled", checkout: Path | None = None
-) -> tuple[int, str]:
-    """Run the codespell step in `checkout`, a caller's at `tmp_path/caller` where none is given:
-    exit code and output."""
-    workspace = checkout or tmp_path / "caller"
+def check(tmp_path: Path, paths: str, ignore_words: str = "cancelled") -> tuple[int, str]:
+    """Run the codespell step in the checkout at `tmp_path/caller`: exit code and output."""
+    workspace = tmp_path / "caller"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     uvx = bin_dir / "uvx"
@@ -196,24 +208,44 @@ def test_no_path_fails(tmp_path: Path, caller: Path) -> None:
     assert "names no path" in out
 
 
-def test_ci_calls_the_spelling_check_over_this_repository() -> None:
+def ci_paths() -> str:
+    """The input `paths` that the job `spelling` of ci.yml hands over."""
     job = CI.split("\n  spelling:\n", 1)[1].split("\n  ci:\n", 1)[0]
     assert "uses: ./.github/workflows/spelling.yml" in job
-    assert "paths: README.md .github scripts" in job
+    [paths] = re.findall(r"^ +paths: (.+)$", job, re.M)
+    return paths
 
 
-def test_the_records_of_this_repository_are_in_american_spelling(tmp_path: Path) -> None:
-    """The job `spelling` of `ci` does not name `docs`, so this test holds the records and their
-    index to the check within `ci` (finding 1 of the review of .github#219)."""
-    code, out = check(tmp_path, "docs", checkout=ROOT)
+def test_ci_calls_the_spelling_check_over_this_repository() -> None:
+    assert ci_paths().split() == list(CI_PATHS)
+    for path in CI_PATHS:
+        assert (ROOT / path).exists(), path
+
+
+@pytest.mark.parametrize("path", CI_PATHS.values())
+def test_a_british_spelling_fails_the_job_of_ci_in_each_of_its_paths(
+    tmp_path: Path, path: str
+) -> None:
+    """The workflow's step over the paths that ci.yml names, in a checkout that holds a file under
+    each: it passes while all are American and fails on the one file that is not (.github#221)."""
+    checkout = tmp_path / "caller"
+    for name in CI_PATHS.values():
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).write_text("The behavior.\n")
+    code, out = check(tmp_path, ci_paths())
     assert code == 0, out
+    (checkout / path).write_text(f"The {BEHAVIOR_GB}.\n")
+    code, out = check(tmp_path, ci_paths())
+    assert code != 0, out
+    assert f"{path}:1: {BEHAVIOR_GB} ==> " in out
 
 
-def test_the_changelog_of_this_repository_is_in_american_spelling(tmp_path: Path) -> None:
-    """The job `spelling` of `ci` names neither path, and the release publishes the text as the
-    notes of a GitHub release."""
-    code, out = check(tmp_path, "CHANGELOG.md changelog", checkout=ROOT)
-    assert code == 0, out
+def test_the_readme_names_each_path_of_the_job_of_ci() -> None:
+    readme = (ROOT / "README.md").read_text()
+    entry = readme.split("\n- **`.github/workflows/ci.yml`**", 1)[1]
+    entry = entry.split("\n- **`.github/workflows/", 1)[0]
+    for path in CI_PATHS:
+        assert f"`{path}`" in entry, path
 
 
 def test_the_required_ci_fails_when_the_spelling_check_did_not_pass() -> None:

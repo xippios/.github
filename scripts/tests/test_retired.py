@@ -24,6 +24,12 @@ nowhere: not by the job's condition, not by the script's pattern and not in a no
 or the README. And the check's comment is known by the
 marker of the style alone, so a comment that opens with the marker from before it is no comment of
 the check: neither read as the run before nor edited in place.
+
+The tests of a site through its host are retired here (step 1 of .github 0.7.1, .github#143). Every
+site calls the workflow of the same name in its host's repository, so `site-tests.yml` leaves with
+its tests, its entry in the README and what the wiring says of it. No other file here set up Node
+by an action, so the move of the stack to Node 24 finds no workflow to change (.github#220). Six
+workflows remain.
 """
 
 import re
@@ -40,6 +46,17 @@ OLD_MODE = "CONVENTIONS_REVIEW"
 # it, and the comment marker from before the markers of the style.
 OLD_TITLE = ("release: <version>", "'release: '", "release: v?")
 OLD_MARKER = "<!-- conventions -->"
+# The workflow of a site's tests as its file, its tests and its messages wrote it.
+SITE_TESTS = ("site-tests", "site_tests", "Site tests")
+# The workflows that remain.
+REMAINING = {
+    "adr-index.yml",
+    "ci.yml",
+    "conventions-range.yml",
+    "conventions.yml",
+    "release.yml",
+    "spelling.yml",
+}
 
 
 def test_the_auto_gate_is_gone() -> None:
@@ -59,8 +76,7 @@ def test_the_readme_lists_the_workflows_that_remain() -> None:
     assert "COORDINATE_PLATFORM_LOGIN" not in README
     listed = set(re.findall(r"\*\*`\.github/workflows/([a-z-]+\.yml)`\*\*", README))
     assert listed == {workflow.name for workflow in WORKFLOWS.glob("*.yml")}
-    for name in ("spelling.yml", "conventions.yml", "site-tests.yml", "adr-index.yml", "ci.yml"):
-        assert name in listed, name
+    assert listed == REMAINING
 
 
 def test_the_merge_class_gate_is_gone() -> None:
@@ -107,6 +123,21 @@ def test_nothing_reads_the_old_title_form_or_the_old_marker() -> None:
         text = path.read_text()
         for old in (*OLD_TITLE, OLD_MARKER):
             assert old not in text, f"{path.relative_to(ROOT)} names {old}"
+
+
+def test_nothing_names_the_tests_of_a_site() -> None:
+    """Neither a workflow, a script, a test nor the README names the retired workflow, in a file's
+    name or in its text. The changelog and the records keep what they said."""
+    this = Path(__file__).resolve()
+    files = [ROOT / "README.md", *(ROOT / ".github").rglob("*"), *(ROOT / "scripts").rglob("*.py")]
+    kept = [path for path in files if path.is_file() and path.resolve() != this]
+    named = {
+        str(path.relative_to(ROOT))
+        for path in kept
+        for name in SITE_TESTS
+        if name in path.name or name in path.read_text()
+    }
+    assert named == set()
 
 
 def test_the_forms_generator_is_gone() -> None:

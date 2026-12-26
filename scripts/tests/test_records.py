@@ -5,8 +5,8 @@ and since its amendment it names no token of the theme (#214, step 1.1, #223).
 Each record's status line names the question that decided it. The index, `docs/adr.md` and
 `docs/adr.json`, is what `scripts/adr_index.py` writes from the records' headers, run here as
 `adr-index.yml` runs a caller's, on Python's `-I`. The README's `## Documents` links the index, and
-its section on changes names the two commands that write a record and the index. The tests read the
-checkout alone, with no network and no tool of the coordinate workspace."""
+its section on changes names the commands that write a record, an amendment (#227) and the index.
+The tests read the checkout alone, with no network and no tool of the coordinate workspace."""
 
 import re
 import subprocess
@@ -89,7 +89,18 @@ def test_the_readme_links_the_index_among_its_documents() -> None:
         assert (ROOT / path).is_file(), path
 
 
-def test_the_readme_names_the_commands_that_write_a_record_and_the_index() -> None:
+def test_the_readme_names_the_commands_of_a_record_an_amendment_and_the_index() -> None:
     changing = " ".join(section("Changing this repository").split())
     assert "`coordinate adr new --worktree <path> --title " in changing
+    assert "`coordinate adr amend ADR-NNNN --worktree <path> --question <ref>`" in changing
     assert "`python3 -I scripts/adr_index.py`" in changing
+
+
+def test_the_readme_says_what_of_an_amendment_is_written_by_hand() -> None:
+    """After the command, which writes the status line and the index, the paragraph names the
+    sentence of the record's text by its first word (#227)."""
+    paragraphs = section("Changing this repository").split("\n\n")
+    [amending] = [text for text in paragraphs if "`coordinate adr amend " in text]
+    hand = " ".join(amending.split()).split("--question <ref>`", 1)[1]
+    assert "`Amended`" in hand
+    assert "by hand" in hand
