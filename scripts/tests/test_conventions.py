@@ -240,7 +240,7 @@ def test_two_tool_calls_then_the_verdict(
 
     line = (
         "conventions: verdict=ready findings=1 blocking=0 turns=3 tool_calls=4 input=160 "
-        "cache_write=1035 cache_read=2030 output=60 model=claude-opus-5-5 effort=xhigh key=1/1"
+        "cache_write=1035 cache_read=2030 output=60 model=claude-opus-5-6 effort=xhigh key=1/1"
     )
     assert code == 0
     assert result["verdict"] == "ready"
@@ -253,7 +253,7 @@ def test_two_tool_calls_then_the_verdict(
     }
     assert result["turns"] == 3
     assert result["tool_calls"] == {"grep": 1, "list_files": 1, "read_file": 1, "submit_verdict": 1}
-    assert result["model"] == "claude-opus-5-5"
+    assert result["model"] == "claude-opus-5-6"
     assert result["effort"] == "xhigh"
     assert result["cost_estimate_usd"] == pytest.approx(0.0074, abs=1e-4)
     assert result["summary"] == line
@@ -310,17 +310,33 @@ def test_the_summary_line_carries_no_cost_figure(value, reason) -> None:
     assert f"{outcome.usage.cost():.2f}" not in line
     assert line.endswith(
         " turns=7 tool_calls=3 input=1000000 cache_write=2000000 cache_read=3000000 "
-        "output=4000000 model=claude-opus-5-5 effort=xhigh"
+        "output=4000000 model=claude-opus-5-6 effort=xhigh"
     )
     assert outcome.as_json()["summary"] == line
 
 
 def test_the_judge_is_the_one_the_question_decided() -> None:
-    """`claude-opus-5-5` stays the judge and its effort is `xhigh` (.github#93); the turn cap
-    rises with the effort, since a review that reaches it ends without a verdict."""
-    assert fr.MODEL == "claude-opus-5-5"
+    """`claude-opus-5-6` is the judge (.github#211) and its effort is `xhigh` (.github#93); the
+    turn cap rises with the effort, since a review that reaches it ends without a verdict."""
+    assert fr.MODEL == "claude-opus-5-6"
     assert fr.EFFORT == "xhigh"
     assert fr.MAX_TURNS == 160
+
+
+@pytest.mark.parametrize(
+    ("tokens", "usd", "named"),
+    [
+        ("input", 4.0, "input 4,"),
+        ("cache_write", 5.0, "cache write 1.25 times input"),
+        ("cache_read", 0.20, "cache read 0.20"),
+        ("output", 20.0, "output 20,"),
+    ],
+)
+def test_the_estimate_counts_at_the_judges_list_prices(tokens, usd, named) -> None:
+    """A million tokens of each kind, at the list prices of `claude-opus-5-6` (.github#211):
+    https://platform.claude.com/docs/en/about-claude/pricing."""
+    assert fr.Usage(**{tokens: 1_000_000}).cost() == pytest.approx(usd)
+    assert named in fr.COST_BASIS
 
 
 def test_the_request_caches_the_prefix_and_forces_nothing(
@@ -343,7 +359,7 @@ def test_the_request_caches_the_prefix_and_forces_nothing(
         f"The document `{label}`, read from {source}:" for label, source, _ in DOCUMENTS
     ]
     assert system[1]["text"].endswith(f"# sdk-usda-psd: docs/conventions.md\n\n{RULE}\n")
-    assert request["model"] == "claude-opus-5-5"
+    assert request["model"] == "claude-opus-5-6"
     assert request["max_tokens"] == 64000
     assert request["output_config"] == {"effort": "xhigh"}
     for absent in ("thinking", "tool_choice", "betas", "temperature"):
@@ -855,7 +871,7 @@ def test_a_refused_key_moves_the_review_to_the_next(
     assert code == 0
     assert made == list(KEYS[:2])
     assert result["verdict"] == "ready"
-    assert result["summary"].endswith(" model=claude-opus-5-5 effort=xhigh key=2/3")
+    assert result["summary"].endswith(" model=claude-opus-5-6 effort=xhigh key=2/3")
     assert captured.out == result["summary"] + "\n"
     assert (
         f"conventions: key 1/3 refused ({error_named(error)}); the review starts again on key 2/3\n"
@@ -903,7 +919,7 @@ def test_a_refusal_at_a_later_turn_starts_the_review_again_from_its_first_turn(
     assert result["tool_calls"] == {"submit_verdict": 1}
     assert result["summary"] == (
         "conventions: verdict=ready findings=0 blocking=0 turns=1 tool_calls=1 input=23 "
-        "cache_write=100 cache_read=0 output=9 model=claude-opus-5-5 effort=xhigh key=2/2"
+        "cache_write=100 cache_read=0 output=9 model=claude-opus-5-6 effort=xhigh key=2/2"
     )
 
 
