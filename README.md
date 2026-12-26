@@ -173,8 +173,9 @@ export default defineConfig(shared, {
   switch, under the wiring below).
 
   Beside it, the reviewer judges a pull request against the plan of its package. The review runs
-  `scripts/conventions.py`, which has `claude-opus-5-5`, at effort `xhigh`
-  (https://github.com/xippios/.github/issues/93), review the pull request on the Messages API
+  `scripts/conventions.py`, which has `claude-opus-5-6`, at effort `xhigh`
+  (https://github.com/xippios/.github/issues/211,
+  https://github.com/xippios/.github/issues/93), review the pull request on the Messages API
   (the SDK `anthropic`, pinned to 2.3.0), each turn streamed with `max_tokens` 64,000, since
   thinking counts against it. The verdict, `ready` or `not ready`, comes back with its findings
   through a `submit_verdict` tool. `ready` passes and `not ready`
