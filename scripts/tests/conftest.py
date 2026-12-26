@@ -1,12 +1,27 @@
-"""Make scripts/ importable and isolate git from the user's configuration."""
+"""Make scripts/ importable, and isolate the tests from CI's runner and git from the user's
+configuration."""
 
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_runner() -> Iterator[None]:
+    """No `GITHUB_*` and no `RUNNER_*` variable of CI's runner reaches a test. A script that read
+    one passed its test on a machine without a runner and failed it on CI (step 2 of .github 0.7.1,
+    #208). A test that needs one sets it. The fixture is the session's, since a fixture of a module
+    runs before every fixture of a single test."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name in list(os.environ):
+            if name.startswith(("GITHUB_", "RUNNER_")):
+                patch.delenv(name)
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -20,14 +35,6 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "test@example.invalid")
     monkeypatch.setenv("GIT_COMMITTER_NAME", "test")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
-    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    # The event of the job (step 6 of .github 0.6.0): a test that plays one sets it.
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    # The run of the job, whose link the check's comment names (step 7 of .github 0.6.0): CI's
-    # own run would reach the script under test, so a test that wants a link sets them.
-    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
-    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
     # The caller's read token (.github#62): a test that wants one sets it.
     monkeypatch.delenv("DOCUMENTS_READ_TOKEN", raising=False)
 
