@@ -6,10 +6,11 @@ passed on a machine without a runner and failed on CI, so a fixture of `conftest
 all by the two prefixes, and a test that needs one sets it.
 
 The first test below holds that on CI, where a real runner sets them. The second runs the first
-again, in a process of pytest whose environment has every variable of a runner, and so holds it on a
+again, in a process of pytest whose environment has a runner's variables, and so holds it on a
 machine without one. The names are those of GitHub's reference,
-https://docs.github.com/en/actions/reference/workflows-and-actions/variables, and the one value they
-all have is written by hand, since the fixture goes by the name alone."""
+https://docs.github.com/en/actions/reference/workflows-and-actions/variables, and two that it does
+not list. The one value they all have is written by hand, since the fixture goes by the name
+alone."""
 
 import os
 import subprocess
@@ -28,6 +29,9 @@ GITHUB_RUN_ATTEMPT GITHUB_RUN_ID GITHUB_RUN_NUMBER GITHUB_SERVER_URL GITHUB_SHA 
 GITHUB_TRIGGERING_ACTOR GITHUB_WORKFLOW GITHUB_WORKFLOW_REF GITHUB_WORKFLOW_SHA GITHUB_WORKSPACE
 RUNNER_ARCH RUNNER_DEBUG RUNNER_ENVIRONMENT RUNNER_NAME RUNNER_OS RUNNER_TEMP RUNNER_TOOL_CACHE
 """
+# One name of each prefix that the reference does not list, so a fixture that removes the listed
+# names, and not every name of the two prefixes, fails the test.
+UNLISTED = ("GITHUB_STATE", "RUNNER_TRACKING_ID")
 
 
 def of_a_runner() -> list[str]:
@@ -53,7 +57,7 @@ def test_that_holds_where_every_variable_of_a_runner_is_set(tmp_path: Path) -> N
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"{__file__}::{name}"],
         cwd=tmp_path,
-        env=os.environ | dict.fromkeys(RUNNER.split(), "1"),
+        env=os.environ | dict.fromkeys([*RUNNER.split(), *UNLISTED], "1"),
         capture_output=True,
         text=True,
         check=False,
