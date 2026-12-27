@@ -185,7 +185,9 @@ export default defineConfig(shared, {
   below), and after a run before, its findings with what became of each (the run before,
   below). A run that reviews nothing posts none, and a post that fails leaves its reason in the
   job summary and a warning annotation. No verdict (an
-  API error, a refusal, a `max_tokens` stop, the turn cap of 160, a missing key) fails the check
+  API error, a refusal, a `max_tokens` stop, a stop that the script does not know, a turn that the
+  model ended twice without a call of `submit_verdict`, the turn cap of 160, a missing key, review
+  material that does not read, an error inside the script) fails the check
   and posts no comment: the Review step fails without ending the job, and the Verdict step after
   it reads the verdict file and decides the check. The job summary carries the script's line
   with the cause (an API error's class and its request's id, a refusal's category), the
@@ -432,7 +434,9 @@ export default defineConfig(shared, {
     spent the line names them, as
     `API error: APIStatusError of type overloaded_error (request req_…) after 3 tries`. Any
     other end without a verdict (a server error or a lost connection once its tries are spent,
-    any other 400, a refusal of the model, a `max_tokens` stop, the turn cap) tries no other
+    any other 400, a refusal of the model, a `max_tokens` stop, a stop that the script does not
+    know, a turn that the model ended twice without a call of `submit_verdict`, the turn cap, review
+    material that does not read, an error inside the script) tries no other
     key. The summary line names the key the review ended on by its position, `key=2/3`, and
     counts the tokens of every attempt; its
     turns and tool calls are the last attempt's, and the job log names each key the review
