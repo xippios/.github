@@ -6333,7 +6333,8 @@ def differing_lines(
     ``findings`` are the comment's, and ``earlier`` the run before as ``earlier_outcome`` gives
     it. A finding is new where it is not kept and carries none of that run's as open. A finding
     of that run that did not block blocks now where the finding that carries it does, by this
-    run's own answers of the fixed test (.github#207).
+    run's own answers of the fixed test (.github#207). An entry of ``earlier`` that does not read
+    counts for nothing, as in ``carried_findings`` (fix round 1 of #249).
     """
     carriers = carried_findings(earlier)
     new = [
@@ -6342,12 +6343,15 @@ def differing_lines(
         if finding.get(KEPT) is not True and number not in carriers
     ]
     blocking = {number for number, finding in enumerate(findings, 1) if finding.get("blocking")}
+    before = earlier.get("findings")
     blocks_now = sum(
         1
-        for item in earlier.get("findings") or []
-        if item.get("state") == "open"
+        for item in (before if isinstance(before, list) else [])
+        if isinstance(item, Mapping)
+        and item.get("state") == "open"
         and not item.get("blocking")
-        and item.get("finding") in blocking
+        and isinstance(item.get("finding"), int)
+        and item["finding"] in blocking
     )
     lines = []
     if new:
