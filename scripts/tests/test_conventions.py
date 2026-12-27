@@ -2862,11 +2862,13 @@ def test_a_public_siblings_files_are_read_with_the_workflows_token_alone(
 # --- the missing read token named in the line of an unread document (.github#209) ----------
 
 # What the line says of a missing document, and what it adds where a private caller's check got
-# no read token.
+# no read token: the secret, and an app's two as the other way to fill it (.github#251).
 GUESS = "a private repository or a missing file"
 MISSING_TOKEN = (
     "no DOCUMENTS_READ_TOKEN reached the check, the secret that the caller's trigger file fills "
-    "to read a private repository's documents"
+    "to read a private repository's documents, and no token minted from an app's "
+    "DOCUMENTS_READ_APP_CLIENT_ID and DOCUMENTS_READ_APP_PRIVATE_KEY, the two secrets that it "
+    "passes together in its place"
 )
 PRIVATE_CALLER = b'{"repository": {"private": true}}'
 
@@ -2886,9 +2888,9 @@ def callers_event(
 def test_a_private_caller_without_the_read_token_gets_the_secrets_name_beside_the_link(
     tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys, read_token
 ) -> None:
-    """The three hold: the calling repository is private, no read token reached the check, and
-    GitHub finds no such document. The review stays closed: no output lets it run, and the
-    line is all that the job summary says."""
+    """The three hold: the calling repository is private, no read token reached the check, stored
+    or minted, and GitHub finds no such document. The review stays closed: no output lets it run,
+    and the line is all that the job summary says."""
     ws, base, head = make_checkout(tmp_path, HEAD_CHANGES)
     private_sibling(fake_gh, monkeypatch, read_token)
     callers_event(tmp_path, monkeypatch)

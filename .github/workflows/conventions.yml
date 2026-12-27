@@ -7,6 +7,10 @@ on:
         required: false
       DOCUMENTS_READ_TOKEN:
         required: false
+      DOCUMENTS_READ_APP_CLIENT_ID:
+        required: false
+      DOCUMENTS_READ_APP_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
           READ_TOKEN_UNUSED: ${{ secrets.DOCUMENTS_READ_TOKEN != '' && github.event.repository.private != true }}
+          READ_APP_UNUSED: ${{ secrets.DOCUMENTS_READ_APP_CLIENT_ID != '' && secrets.DOCUMENTS_READ_APP_PRIVATE_KEY != '' && github.event.repository.private != true }}
         run: python3 -I "$GITHUB_WORKSPACE/.sdk-gates/scripts/conventions.py" gate
 
   conventions:
@@ -64,6 +69,8 @@ jobs:
     concurrency:
       group: conventions-${{ github.repository }}-${{ github.event.pull_request.number }}
       cancel-in-progress: true
+    env:
+      MINT_READ_TOKEN: ${{ github.event.repository.private == true && secrets.DOCUMENTS_READ_TOKEN == '' && secrets.DOCUMENTS_READ_APP_CLIENT_ID != '' && secrets.DOCUMENTS_READ_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Fail where the gate failed
         if: always() && needs.gate.result != 'success'
@@ -102,13 +109,23 @@ jobs:
           working-directory: .sdk-gates
           enable-cache: false
 
+      - name: Mint the read token from the caller's app
+        id: read-token
+        if: needs.gate.outputs.run == 'true' && env.MINT_READ_TOKEN == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.DOCUMENTS_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCUMENTS_READ_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
       - name: Prepare the review material
         id: prepare
         if: needs.gate.outputs.run == 'true'
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
-          DOCUMENTS_READ_TOKEN: ${{ case(github.event.repository.private == true, secrets.DOCUMENTS_READ_TOKEN, '') }}
+          DOCUMENTS_READ_TOKEN: ${{ case(github.event.repository.private == true, secrets.DOCUMENTS_READ_TOKEN || steps.read-token.outputs.token, '') }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

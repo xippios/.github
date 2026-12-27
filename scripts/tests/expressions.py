@@ -1,13 +1,15 @@
 """The conditions of the workflows and the trigger files as GitHub evaluates them, in the subset
-the tests know: string literals in single quotes, the properties of the context a test gives, an
-object filter `.*.`, the functions `contains`, `startsWith`, `endsWith` and `fromJSON`, the status
-functions `cancelled()` and `always()`, `!`, `==` and `!=`, `&&`, `||` and parentheses. Strings
-compare without case, `&&` and `||` give one of their operands as GitHub's do, and a variable that
-neither the repository nor the organization sets reads as ''. `cancelled()` reads whether the run
-was cancelled from the context's key `cancelled()`, which a test gives where a condition calls it
-and which no property can name, and `always()` holds in any run (step 1 of .github 0.6.0). A
-property that the context does not hold, a comparison of two values of different kinds and any
-form outside the subset raise `OutsideError` instead of being guessed."""
+the tests know: string literals in single quotes, `true` and `false`, the properties of the context
+a test gives, an object filter `.*.`, the functions `contains`, `startsWith`, `endsWith`,
+`fromJSON` and `case`, the status functions `cancelled()` and `always()`, `!`, `==` and `!=`, `&&`,
+`||` and parentheses. `expand` gives a value of an `env:` or a `with:` block, each `${{ }}` in it
+evaluated and written as the text that the runner hands to a step (step 6.1 of .github 0.7.1).
+Strings compare without case, `&&` and `||` give one of their operands as GitHub's do, and a
+variable that neither the repository nor the organization sets reads as ''. `cancelled()` reads
+whether the run was cancelled from the context's key `cancelled()`, which a test gives where a
+condition calls it and which no property can name, and `always()` holds in any run (step 1 of
+.github 0.6.0). A property that the context does not hold, a comparison of two values of different
+kinds and any form outside the subset raise `OutsideError` instead of being guessed."""
 
 import json
 import re
@@ -16,7 +18,9 @@ TOKEN = re.compile(
     r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<op>==|!=|&&|\|\||[(),!])"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*(?:\.(?:[A-Za-z_][A-Za-z0-9_-]*|\*))*))"
 )
-FUNCTIONS = ("contains", "startsWith", "endsWith", "fromJSON")
+FUNCTIONS = ("contains", "startsWith", "endsWith", "fromJSON", "case")
+BOOLEANS = {"true": True, "false": False}
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}")
 # The status functions that the evaluator knows, each read from the context's key of its call.
 STATUS = ("cancelled",)
 # The status function that holds whatever the context says.
@@ -73,6 +77,14 @@ def call(name: str, arguments: list[object]) -> object:
         if isinstance(search, list):
             return any(isinstance(each, type(item)) and equal(each, item) for each in search)
         return text(item).lower() in text(search).lower()
+    if name == "case" and len(arguments) >= 3 and len(arguments) % 2 == 1:
+        # Pairs of a predicate, which has to be a boolean, and its value, then the default.
+        for predicate, value in zip(arguments[:-1:2], arguments[1::2], strict=True):
+            if not isinstance(predicate, bool):
+                raise OutsideError(f"{predicate!r} is no predicate")
+            if predicate:
+                return value
+        return arguments[-1]
     raise OutsideError(f"{name} with {len(arguments)} arguments")
 
 
@@ -179,6 +191,8 @@ class Parser:
                     arguments.append(self.either())
             self.take(")")
             return call(word, arguments)
+        if word in BOOLEANS:
+            return BOOLEANS[word]
         return resolve(word, self.context)
 
 
@@ -186,6 +200,20 @@ def holds(condition: str, context: dict) -> bool:
     """Whether ``condition`` holds in ``context``, the contexts of GitHub a test gives, such as
     ``{"github": {"event_name": "push"}, "vars": {}}``."""
     return truthy(Parser(condition, context).condition())
+
+
+def expand(value: str, context: dict) -> str:
+    """``value`` of an `env:` or a `with:` block as the step gets it: each `${{ }}` as the text
+    of what it evaluates to, a boolean as `true` or `false`, a whole number by its digits and null
+    as ''."""
+
+    def written(match: re.Match[str]) -> str:
+        found = Parser(match.group(1), context).condition()
+        if found is None or isinstance(found, bool):
+            return {None: "", True: "true", False: "false"}[found]
+        return str(found) if isinstance(found, int) else text(found)
+
+    return EXPRESSION.sub(written, value)
 
 
 def runs(condition: str, event: str, variables: dict[str, str]) -> bool:

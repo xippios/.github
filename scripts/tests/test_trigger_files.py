@@ -9,7 +9,8 @@ job, the name of the event and the switch `WORKFLOW_CONVENTIONS`, so a pull requ
 review of the pull request alone, any other event the range alone, and `off` neither. Its jobs
 pass the key alone, as a repository that reads no private document takes the file, and the prose
 beside it shows the line that a workspace with private documents adds, filled from its own secret
-(step 6.2 of .github 0.5.0, .github#149). In a repository that has not taken the trigger files, a
+(step 6.2 of .github 0.5.0, .github#149), and the two lines of one that reads them through an app
+(step 6.1 of .github 0.7.1, .github#251). In a repository that has not taken the trigger files, a
 root's `gates.yml` or a source's `organization.yml` calls as before, and the README names the two
 for no other repository (.github#141, .github#194). The entries of `spelling.yml` and
 `adr-index.yml` name the trigger file of the check's own name as their caller, and so does the
@@ -37,6 +38,8 @@ CONDITIONS = {
     "range": "github.event_name != 'pull_request' && vars.WORKFLOW_CONVENTIONS != 'off'",
 }
 LEVELS = {"read": 1, "write": 2}
+# The two secrets of an app that the review mints a read token from (.github#251, ADR-0003).
+APP_SECRETS = ("DOCUMENTS_READ_APP_CLIENT_ID", "DOCUMENTS_READ_APP_PRIVATE_KEY")
 
 
 def blocks() -> list[tuple[str, str]]:
@@ -212,11 +215,13 @@ def test_the_conventions_trigger_file_passes_the_key_alone_to_each_job() -> None
 @pytest.mark.parametrize("name", ["conventions.yml", "conventions-range.yml"])
 def test_both_workflows_keep_the_read_token_as_an_optional_secret_of_their_call(name: str) -> None:
     """The name is the workflows' own: a trigger file fills it from whichever secret its workspace
-    keeps, or leaves it out, and no workflow changes for it (.github#149)."""
+    keeps, or leaves it out, and no workflow changes for it (.github#149). The names of the two
+    secrets of an app that a read token is minted from are their own too (.github#251)."""
     secrets = central(name)["on"]["workflow_call"]["secrets"]
     assert secrets == {
         "ANTHROPIC_API_KEY": {"required": "false"},
         "DOCUMENTS_READ_TOKEN": {"required": "false"},
+        **{secret: {"required": "false"} for secret in APP_SECRETS},
     }
 
 
@@ -311,6 +316,27 @@ def test_the_wiring_says_that_the_reviews_line_names_a_read_token_that_is_missin
     assert WIRING.count(cited) == 1
     said = " ".join(WIRING.split(cited, 1)[0].split()).rsplit(". ", 1)[1]
     assert "`DOCUMENTS_READ_TOKEN`" in said
+
+
+def test_the_wiring_names_the_two_secrets_of_an_app_as_the_other_way() -> None:
+    """The paragraph on the secrets that a caller passes names the two beside the read token
+    (.github#251)."""
+    paragraphs = [" ".join(text.split()) for text in WIRING.split("\n\n")]
+    [passing] = [text for text in paragraphs if "never `secrets: inherit`" in text]
+    for secret in ("DOCUMENTS_READ_TOKEN", *APP_SECRETS):
+        assert f"`{secret}`" in passing, secret
+
+
+def test_the_wiring_shows_the_two_lines_of_a_caller_that_reads_through_an_app() -> None:
+    """They stand after the trigger file whose jobs take them, at the depth of its `secrets:`, each
+    under the workflows' own name and filled from a secret of the caller's (.github#251). The
+    names on the caller's side are the example's and no workspace's."""
+    after = WIRING.split("`.github/workflows/conventions.yml`:\n\n```yaml\n", 1)[1]
+    shown = after.split("```yaml\n")[1].split("```", 1)[0]
+    lines = re.findall(r"^      ([A-Z_]+): \$\{\{ secrets\.(EXAMPLE_[A-Z_]+) \}\}$", shown, re.M)
+    assert len(shown.splitlines()) == len(lines) == 2
+    assert [name for name, _own in lines] == list(APP_SECRETS)
+    assert len({own for _name, own in lines}) == 2
 
 
 @pytest.mark.parametrize(

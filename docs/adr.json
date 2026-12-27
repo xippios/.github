@@ -32,6 +32,20 @@
       "supersedes": [],
       "other": [],
       "superseded_by": null
+    },
+    {
+      "id": "ADR-0003",
+      "number": 3,
+      "title": "The review's read token minted from an app's two secrets",
+      "path": "docs/adr/0003-the-review-s-read-token-minted-from-an-app-s-two-secrets.md",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "decided_by": "https://github.com/xippios/.github/issues/252",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
+      "other": [],
+      "superseded_by": null
     }
   ]
 }

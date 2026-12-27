@@ -19,7 +19,11 @@ with `expressions.py`. A release PR is told by its label `release` or by its tit
 `<version> Release` alone, and the older title form is no release PR's (step 2.1 of
 .github 0.5.0). Where the Gate lets a review run, the job waits 60 seconds before it checks the
 head out and prepares its material, so a push or an edit within that minute cancels the run
-before it made a model call (step 6.2 of .github 0.5.0, .github#147)."""
+before it made a model call (step 6.2 of .github 0.5.0, .github#147).
+
+Shaped by hand is the context in which the Gate's two values on the ways to a read token are
+evaluated, the secrets that a caller passes and the event's `repository.private` (step 6.1 of
+.github 0.7.1, .github#251). `test_minted_token.py` plays the mint of that token."""
 
 import json
 import os
@@ -31,7 +35,7 @@ from pathlib import Path
 
 import conventions as fr
 import pytest
-from expressions import holds
+from expressions import expand, holds
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "conventions.py"
@@ -190,11 +194,13 @@ def gate(
     actor: str = "opener",
     fork: bool = False,
     read_token_unused: bool = False,
+    read_app_unused: bool = False,
 ) -> tuple[int, str, dict[str, str]]:
     """Run the Gate step: the exit code, what it printed and summarized, and its outputs.
 
     ``read_token_unused``: a public caller passed DOCUMENTS_READ_TOKEN, which its check does
-    not use (.github#83). The Gate makes no call of `gh`."""
+    not use (.github#83), and ``read_app_unused`` an app's two secrets (.github#251). The Gate
+    makes no call of `gh`."""
     done = run_step(
         "Gate",
         gate_env(
@@ -207,6 +213,7 @@ def gate(
             actor=actor,
             fork=fork,
             read_token_unused=read_token_unused,
+            read_app_unused=read_app_unused,
         ),
     )
     assert gh_calls(tmp_path) == []
@@ -227,6 +234,7 @@ def gate_env(
     actor: str = "opener",
     fork: bool = False,
     read_token_unused: bool = False,
+    read_app_unused: bool = False,
 ) -> dict[str, str]:
     """The environment of the Gate step: the job's, and the values its `env:` block gives."""
     return {
@@ -240,6 +248,7 @@ def gate_env(
         "HEAD_REPO": "someone/fork" if fork else REPO,
         "REPO": REPO,
         "READ_TOKEN_UNUSED": "true" if read_token_unused else "false",
+        "READ_APP_UNUSED": "true" if read_app_unused else "false",
     }
 
 
@@ -1174,7 +1183,9 @@ def test_the_readmes_callers_run_on_no_label() -> None:
     conditions of the trigger file `conventions.yml` are held by test_trigger_files.py."""
     section = README.split("## Wiring and check contexts", 1)[1].split("\n## ", 1)[0]
     flat = " ".join(section.split())
-    callers = [block.split("```", 1)[0] for block in section.split("```yaml\n")[1:]]
+    # The one block that is no file shows two lines of a caller's (.github#251).
+    shown = [block.split("```", 1)[0] for block in section.split("```yaml\n")[1:]]
+    callers = [block for block in shown if block.startswith("name: ")]
     assert len(callers) == 3
     assert "`opened`, `synchronize`, `reopened` and `edited`" in flat
     assert "    types: [opened, synchronize, reopened, edited]\n" in callers[0]
@@ -1274,9 +1285,11 @@ def test_the_readme_runs_the_review_locally_on_a_release_pr_as_the_workflow() ->
 # Only a private caller's check gets the secret (.github#83): GitHub's `case()` returns its
 # last argument where no predicate is true, and `github.event` of a called workflow is the
 # caller's payload, whose `repository.private` is a boolean.
+# Where no token is stored, it is the one that the job minted from an app's two secrets, if any
+# (.github#251, `test_minted_token.py`).
 READ_TOKEN_VALUE = (
     "          DOCUMENTS_READ_TOKEN: ${{ case(github.event.repository.private == true, "
-    "secrets.DOCUMENTS_READ_TOKEN, '') }}\n"
+    "secrets.DOCUMENTS_READ_TOKEN || steps.read-token.outputs.token, '') }}\n"
 )
 READ_TOKEN_UNUSED = (
     "          READ_TOKEN_UNUSED: ${{ secrets.DOCUMENTS_READ_TOKEN != '' "
@@ -1287,6 +1300,11 @@ UNUSED_NOTICE = (
     "comment and job summary would show what the review quotes from a private document "
     "(.github#83)"
 )
+APP_SECRETS = ("DOCUMENTS_READ_APP_CLIENT_ID", "DOCUMENTS_READ_APP_PRIVATE_KEY")
+# The same line on an app's two secrets, which a public caller's check does not use either.
+UNUSED_APP_NOTICE = UNUSED_NOTICE.replace(
+    "DOCUMENTS_READ_TOKEN is", " and ".join(APP_SECRETS) + " are"
+)
 
 
 def test_the_read_token_reaches_a_private_callers_prepare_step_alone() -> None:
@@ -1296,7 +1314,9 @@ def test_the_read_token_reaches_a_private_callers_prepare_step_alone() -> None:
     secrets = WORKFLOW.split("  workflow_call:\n    secrets:\n", 1)[1].split("\npermissions:", 1)[0]
     assert "      ANTHROPIC_API_KEY:\n        required: false\n" in secrets
     assert "      DOCUMENTS_READ_TOKEN:\n        required: false\n" in secrets
-    assert WORKFLOW.count("secrets.DOCUMENTS_READ_TOKEN") == 2
+    # The Gate, the value that decides the mint, which asks whether a token is stored, and the step.
+    assert WORKFLOW.count("secrets.DOCUMENTS_READ_TOKEN") == 3
+    assert WORKFLOW.count("secrets.DOCUMENTS_READ_TOKEN == ''") == 1
     assert "${{ secrets.DOCUMENTS_READ_TOKEN }}" not in WORKFLOW
     assert READ_TOKEN_VALUE in step_block("Prepare the review material")
     assert READ_TOKEN_UNUSED in step_block("Gate")
@@ -1304,6 +1324,7 @@ def test_the_read_token_reaches_a_private_callers_prepare_step_alone() -> None:
         "Check out the pull request head with full history",
         "Check out the review script from xippios/.github",
         "Install uv",
+        "Mint the read token from the caller's app",
         "Review",
         "Verdict",
     ):
@@ -1328,6 +1349,36 @@ def test_no_notice_on_the_read_token_where_it_is_used_or_nothing_is_read(
     """A private caller, or a caller without the secret; a pull request the mode passes."""
     _code, out, _outputs = gate(tmp_path, mode=mode, read_token_unused=unused)
     assert "DOCUMENTS_READ_TOKEN" not in out
+
+
+@pytest.mark.parametrize("private", [True, False], ids=["private", "public"])
+@pytest.mark.parametrize("stored", ["", "a token"], ids=["none stored", "stored"])
+@pytest.mark.parametrize(
+    "app", [("", ""), ("an ID", ""), ("", "a key"), ("an ID", "a key")], ids=lambda app: str(app)
+)
+def test_a_public_caller_gets_a_notice_of_each_way_to_a_read_token_that_it_passes(
+    tmp_path: Path, private: bool, stored: str, app: tuple[str, str]
+) -> None:
+    """The Gate's two values, as the file holds them, say which way a public caller passes and
+    never a value: one line names the stored token, one the two secrets of an app where both are
+    passed, and a private caller gets neither (.github#251)."""
+    env = step_block("Gate").split("\n        env:\n", 1)[1].split("\n        run: ", 1)[0]
+    written = dict(line.strip().split(": ", 1) for line in env.splitlines())
+    secrets = dict(zip(("DOCUMENTS_READ_TOKEN", *APP_SECRETS), (stored, *app), strict=True))
+    context = {"secrets": secrets, "github": {"event": {"repository": {"private": private}}}}
+    unused = [
+        expand(written[name], context) == "true"
+        for name in ("READ_TOKEN_UNUSED", "READ_APP_UNUSED")
+    ]
+    assert unused == [not private and bool(stored), not private and all(app)]
+    code, out, outputs = gate(
+        tmp_path, mode="all", read_token_unused=unused[0], read_app_unused=unused[1]
+    )
+    assert (code, outputs["run"]) == (0, "true")
+    summary = (tmp_path / "summary.md").read_text().splitlines()
+    said = [(UNUSED_NOTICE, unused[0]), (UNUSED_APP_NOTICE, unused[1])]
+    assert summary == [notice for notice, given in said if given]
+    assert all(value not in out for value in (stored, *app) if value)
 
 
 def test_the_readme_lays_out_the_read_token_and_its_caller() -> None:
@@ -1379,6 +1430,16 @@ def test_the_readmes_read_token_says_when_the_line_names_the_missing_secret() ->
     assert entry.count(cited) == 1
     said = " ".join(entry.split(cited, 1)[0].split()).rsplit(". ", 1)[1]
     assert "`github.event.repository.private`" in said
+
+
+def test_the_readme_lays_out_the_token_from_an_app() -> None:
+    """The entry after the read token's cites the record and the row, and names the two secrets,
+    the action that mints and the stored token that wins (.github#251)."""
+    entry = README.split("\n  - **The read token**", 1)[1].split("\n  - **", 2)[1]
+    assert entry.startswith("The token from an app** (ADR-0003, ")
+    assert "https://github.com/xippios/.github/issues/251" in entry
+    for name in ("DOCUMENTS_READ_TOKEN", *APP_SECRETS, "actions/create-github-app-token"):
+        assert f"`{name}`" in entry, name
 
 
 # --- the verdict -------------------------------------------------------------------------

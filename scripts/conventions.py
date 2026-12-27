@@ -32,9 +32,11 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   repository with it, a private one's included, it is read again with the caller's read token
   ``DOCUMENTS_READ_TOKEN`` where that is set and not empty, the document, the
   ``pyproject.toml`` and the tags below alike; a document that neither reads fails, naming it
-  and the tokens it was read with. Where GitHub finds no such document, the event of the job
-  says that the calling repository is private and no read token reached the check, that line
-  names the missing secret too (``NO_READ_TOKEN``, .github#209). Another repository's document
+  and the tokens it was read with. The variable holds the token that the caller stores or the
+  one that the job minted from the two secrets of the caller's app (ADR-0003, .github#251).
+  Where GitHub finds no such document, the event of the job says that the calling repository is
+  private and no read token reached the check, that line names the missing secret and those two
+  as well (``NO_READ_TOKEN``, .github#209, .github#251). Another repository's document
   is read at the ref its link names or, where the ``[project]`` requirements of the head's
   ``pyproject.toml`` name that repository's package (the name in its own ``pyproject.toml``)
   and the link names a branch, at its highest release tag (``v`` and a release version) that
@@ -227,14 +229,19 @@ TRANSIENT_TYPES = frozenset({"overloaded_error", "api_error", "timeout_error"})
 # The caller's optional read token (.github#62): another repository's file that GitHub does
 # not find with the workflow's token, a private repository's included, is read again with it.
 # No subprocess gets the variable; the one read that needs the token gets it as its GH_TOKEN.
+# The workflow fills it from the caller's secret of that name, or with the token that its job
+# minted from the two secrets of the caller's app (ADR-0003, .github#251), which never reach the
+# script.
 READ_TOKEN_ENV = "DOCUMENTS_READ_TOKEN"
+READ_APP_SECRETS = "DOCUMENTS_READ_APP_CLIENT_ID and DOCUMENTS_READ_APP_PRIVATE_KEY"
 WORKFLOW_TOKEN = "the workflow's token"
 BOTH_TOKENS = f"the workflow's token and {READ_TOKEN_ENV}"
 # What the line of an unread document adds where a private caller's check got no read token
-# (.github#209).
+# (.github#209): the two ways to fill it. One of an app's two secrets alone mints none.
 NO_READ_TOKEN = (
     f"no {READ_TOKEN_ENV} reached the check, the secret that the caller's trigger file fills "
-    "to read a private repository's documents"
+    "to read a private repository's documents, and no token minted from an app's "
+    f"{READ_APP_SECRETS}, the two secrets that it passes together in its place"
 )
 
 # List prices of claude-opus-5-6 in USD per million tokens; a cache write (5-minute TTL)
@@ -262,7 +269,7 @@ GREP_SEARCH_CHARS = 4000
 MAX_FILE_BYTES = 8 * 1024 * 1024
 GREP_LINE_CHARS = 300
 ERROR_CHARS = 300
-# The line of an unread document names its link and the secret that is missing (.github#209),
+# The line of an unread document names its link and the secrets that are missing (.github#209),
 # which together pass the characters that another error's line is cut to.
 UNREAD_CHARS = 2000
 
@@ -1824,7 +1831,7 @@ def _not_found(proc: subprocess.CompletedProcess[bytes]) -> bool:
 
 
 def _read_token() -> str:
-    """The caller's read token; empty where none reached the check, or a blank one."""
+    """The caller's read token, stored or minted: empty where none, or a blank one, came."""
     return os.environ.get(READ_TOKEN_ENV, "").strip()
 
 
@@ -1832,7 +1839,8 @@ def _private_caller() -> bool:
     """Whether the event of the job says that the calling repository is private.
 
     ``repository.private`` of the event, by which the workflow hands over the read token
-    (.github#83). False where no event reads, as in a dry run, which has none.
+    (.github#83) and mints one (.github#251). False where no event reads, as in a dry run,
+    which has none.
     """
     repository = event_payload(os.environ.get(EVENT_PATH_ENV)).get("repository")
     return isinstance(repository, dict) and repository.get("private") is True
@@ -1842,9 +1850,10 @@ def _api_other(*args: str) -> tuple[subprocess.CompletedProcess[bytes], str]:
     """``gh api`` on another repository: the last answer, and the tokens it was asked with.
 
     It asks with the workflow's token, and again with the read token where GitHub does not
-    find what was asked and the caller passes one (.github#62). Any other failure is the
+    find what was asked and the check has one (.github#62). Any other failure is the
     answer: the read token never stands in for a server error, a rate limit or a lost
-    connection. An empty read token is none, as a caller that passes no secret hands it.
+    connection. An empty read token is none, as the workflow hands it over where the caller
+    passes no secret.
     """
     proc = _run(["gh", "api", *args])
     token = _read_token()
@@ -1856,7 +1865,7 @@ def _api_other(*args: str) -> tuple[subprocess.CompletedProcess[bytes], str]:
 def package_name(owner: str, repository: str, gitref: str) -> str | None:
     """The normalized ``[project]`` name in another repository's ``pyproject.toml`` at ``gitref``.
 
-    None where GitHub finds no such file, with the read token too where the caller passes one
+    None where GitHub finds no such file, with the read token too where the check has one
     (a private repository's the tokens do not reach, whose document then fails), or it is no
     TOML or names no package. Any other failure to read it (a server error, a rate limit, a
     lost connection) is a PrepareError naming the repository: leaving the link's ref would
@@ -5628,13 +5637,17 @@ def gate(summary: str | None) -> int:
         return 1
     if os.environ.get("HAS_KEY") == "true":
         _output("run", "true")
-        if os.environ.get("READ_TOKEN_UNUSED") == "true":
-            _say(
-                f"conventions: {READ_TOKEN_ENV} is not used in a public repository, whose review "
-                "comment and job summary would show what the review quotes from a private "
-                "document (.github#83)",
-                summary,
-            )
+        for unused, secrets in (
+            ("READ_TOKEN_UNUSED", f"{READ_TOKEN_ENV} is"),
+            ("READ_APP_UNUSED", f"{READ_APP_SECRETS} are"),
+        ):
+            if os.environ.get(unused) == "true":
+                _say(
+                    f"conventions: {secrets} not used in a public repository, whose review "
+                    "comment and job summary would show what the review quotes from a private "
+                    "document (.github#83)",
+                    summary,
+                )
         return 0
     if os.environ.get("HEAD_REPO", "") != os.environ.get("REPO", ""):
         _say(
