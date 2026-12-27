@@ -41,7 +41,7 @@ from test_conventions import (
     git,
     make_checkout,
 )
-from test_conventions_range_workflow import UV, run_of
+from test_conventions_range_workflow import SECRETS, UV, run_of
 
 __all__ = ["fake_gh"]
 
@@ -85,6 +85,13 @@ def mapping(block: str, key: str, indent: int) -> dict[str, str]:
     found = re.search(rf"^ {{{indent}}}{key}:\n((?: {{{indent + 2}}}\S.*\n)+)", block, re.M)
     lines = found.group(1).splitlines() if found else []
     return dict(line.strip().split(": ", 1) for line in lines)
+
+
+def keys(block: str, indent: int) -> list[str]:
+    """What stands before the first colon of each line at ``indent`` in ``block``, in its order and
+    without quotes: the keys there, after an empty line too, and a line without a colon whole."""
+    lines = re.findall(rf"^ {{{indent}}}(\S.*)$", block, re.M)
+    return [line.split(":", 1)[0].strip(" '\"") for line in lines]
 
 
 def condition(block: str) -> str:
@@ -360,6 +367,18 @@ def test_the_two_secrets_reach_the_step_that_mints_alone(name: str, secret: str)
 
 
 @both_workflows
+def test_a_secret_is_named_by_its_own_name_alone_in_the_whole_file(name: str) -> None:
+    """Any other form, such as an index, a filter, `toJSON(secrets)` or `secrets: inherit`, hands a
+    value on that the test above does not find. The key that declares the four secrets of the
+    call is the one other place of the word."""
+    text = (WORKFLOWS / name).read_text()
+    declared = "\non:\n  workflow_call:\n    secrets:\n"
+    assert text.count(declared) == 1
+    named = re.findall(r"\bsecrets\b(?:\.[\w-]+)?", text.replace(declared, "\n"), re.I)
+    assert set(named) == {f"secrets.{secret}" for secret in SECRETS}
+
+
+@both_workflows
 def test_the_minted_token_reaches_the_step_that_prepares_alone(name: str) -> None:
     """One value of the file reads it, and the job hands no output to another."""
     text = (WORKFLOWS / name).read_text()
@@ -381,6 +400,24 @@ def test_the_mint_asks_for_reading_contents_alone_and_keeps_the_revocation(name:
     assert given["permission-contents"] == "read"
     assert given["owner"] == "${{ github.repository_owner }}"
     assert (WORKFLOWS / name).read_text().count(f"uses: {ACTION}@") == 1
+
+
+@both_workflows
+def test_no_variable_but_the_steps_inputs_reaches_the_mint(name: str) -> None:
+    """The action takes a permission from every variable of its process that begins with
+    `INPUT_PERMISSION-`, by its source at the pinned commit. The step has its inputs and no `env:`,
+    the file has none at its top, and the one of the job names no such variable. Nor does any other
+    line of the file, and neither it nor the script writes a variable for a later step."""
+    text = (WORKFLOWS / name).read_text()
+    block = steps(name)[MINT]
+    assert keys(block, 8) == ["id", "if", "uses", "with"]
+    assert keys(block, 10) == ["client-id", "private-key", "owner", "permission-contents"]
+    assert "env" not in keys(text, 0)
+    environment = re.search(r"^    env:\n((?:(?: {6}.*)?\n)+)", job(name), re.M)
+    assert environment is not None
+    assert keys(environment.group(1), 6) == ["MINT_READ_TOKEN"]
+    assert re.search(r"\bINPUT_", text, re.I) is None
+    assert "GITHUB_ENV" not in text + SCRIPT.read_text()
 
 
 def test_both_workflows_mint_alike_and_right_before_they_prepare() -> None:
