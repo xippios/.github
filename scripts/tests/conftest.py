@@ -35,8 +35,10 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "test@example.invalid")
     monkeypatch.setenv("GIT_COMMITTER_NAME", "test")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
-    # The caller's read token (.github#62): a test that wants one sets it.
-    monkeypatch.delenv("DOCUMENTS_READ_TOKEN", raising=False)
+    # The caller's read token (.github#62), the workflow's and the review's keys, which the script
+    # replaces by their value in its texts (.github#257): a test that wants one sets it.
+    for name in ("DOCUMENTS_READ_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
