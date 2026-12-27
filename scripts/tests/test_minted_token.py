@@ -389,6 +389,18 @@ def test_the_minted_token_reaches_the_step_that_prepares_alone(name: str) -> Non
 
 
 @both_workflows
+def test_a_steps_output_is_named_by_its_own_name_alone_in_the_whole_file(name: str) -> None:
+    """Any other form, such as an index, a filter or `toJSON(steps)`, hands the minted token on
+    where the test above does not find it. The key under which a job lists its steps is the one
+    other place of the word, and one expression alone names an output of the mint."""
+    text = re.sub(r"^    steps:$", "", (WORKFLOWS / name).read_text(), flags=re.M)
+    named = re.findall(r"\bsteps\b(?:\.[\w-]+\.outputs\.[\w-]+)?", text, re.I)
+    assert [each for each in named if "." not in each] == []
+    minted = [each for each in named if each.lower().startswith("steps.read-token.")]
+    assert minted == ["steps.read-token.outputs.token"]
+
+
+@both_workflows
 def test_the_mint_asks_for_reading_contents_alone_and_keeps_the_revocation(name: str) -> None:
     """A mint without a `permission-` input gets every permission of the installation, one
     without `owner` reads the caller's own repository alone, and one with `skip-token-revoke`
