@@ -1371,6 +1371,16 @@ def test_the_readme_lays_out_the_read_token_and_its_caller() -> None:
     )
 
 
+def test_the_readmes_read_token_says_when_the_line_names_the_missing_secret() -> None:
+    """Its entry cites the row beside the event's field that tells a private caller
+    (.github#209)."""
+    entry = README.split("  - **The read token**", 1)[1].split("\n  - **", 1)[0]
+    cited = "(https://github.com/xippios/.github/issues/209)"
+    assert entry.count(cited) == 1
+    said = " ".join(entry.split(cited, 1)[0].split()).rsplit(". ", 1)[1]
+    assert "`github.event.repository.private`" in said
+
+
 # --- the verdict -------------------------------------------------------------------------
 
 

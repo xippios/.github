@@ -2,7 +2,8 @@
 
 The fake client returns the SDK's own ``Message`` objects and raises its own error classes; no
 test needs a key or the network. ``gh`` is a fake on PATH that writes fixed JSON and serves a
-document of another repository as ``gh api`` would.
+document of another repository as ``gh api`` would. The event of a job is shaped by hand, with
+the one field that says whether the calling repository is private, ``repository.private``.
 """
 
 import hashlib
@@ -2755,7 +2756,8 @@ def test_without_the_read_token_a_private_siblings_document_fails_as_before(
     tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys, read_token
 ) -> None:
     """No secret, an empty one, as a caller that passes none hands the callee, or a blank
-    one: one read with the workflow's token, and the same failure as before."""
+    one: one read with the workflow's token, and where no event says that the caller is
+    private, as in a dry run, the same failure as before."""
     ws, base, head = pinned_checkout(tmp_path, fake_gh, pyproject("xippios-core~=0.3.0"))
     private_sibling(fake_gh, monkeypatch, read_token)
     assert prepare(REPO, ws, base, head) == 2
@@ -2855,6 +2857,190 @@ def test_a_public_siblings_files_are_read_with_the_workflows_token_alone(
     assert set((fake_gh / "tokens").read_text().splitlines()) == {WORKFLOW_TOKEN}
     captured = capsys.readouterr()
     nowhere_but_its_read(fake_gh, ws, actions, captured.out + captured.err)
+
+
+# --- the missing read token named in the line of an unread document (.github#209) ----------
+
+# What the line says of a missing document, and what it adds where a private caller's check got
+# no read token.
+GUESS = "a private repository or a missing file"
+MISSING_TOKEN = (
+    "no DOCUMENTS_READ_TOKEN reached the check, the secret that the caller's trigger file fills "
+    "to read a private repository's documents"
+)
+PRIVATE_CALLER = b'{"repository": {"private": true}}'
+
+
+def callers_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes | None = PRIVATE_CALLER
+) -> None:
+    """The event of the job, whose file the runner names in GITHUB_EVENT_PATH and which holds
+    ``content``; None for a name without a file."""
+    path = tmp_path / "event.json"
+    if content is not None:
+        path.write_bytes(content)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+
+
+@pytest.mark.parametrize("read_token", [None, "", " \n"])
+def test_a_private_caller_without_the_read_token_gets_the_secrets_name_beside_the_link(
+    tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys, read_token
+) -> None:
+    """The three hold: the calling repository is private, no read token reached the check, and
+    GitHub finds no such document. The review stays closed: no output lets it run, and the
+    line is all that the job summary says."""
+    ws, base, head = make_checkout(tmp_path, HEAD_CHANGES)
+    private_sibling(fake_gh, monkeypatch, read_token)
+    callers_event(tmp_path, monkeypatch)
+    assert prepare(REPO, ws, base, head) == 2
+    line = (
+        f"conventions: {LABELS[1]} ({OTHER_URL}) could not be read with the workflow's token: "
+        f"{GUESS}; {MISSING_TOKEN}; the review cannot run"
+    )
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert actions["summary"].read_text() == line + "\n"
+    assert not actions["output"].exists()
+    assert not (ws / ".review" / "documents.json").exists()
+    assert asked(fake_gh) == [("workflow", API_CALL)]
+
+
+def test_a_range_of_a_private_caller_names_the_missing_read_token_too(
+    tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys
+) -> None:
+    """A push's event names the calling repository as a pull request's does."""
+    ws, _base, head = make_checkout(tmp_path, HEAD_CHANGES, tag="v0.0.1")
+    private_sibling(fake_gh, monkeypatch, "")
+    push = {"ref": "refs/heads/main", "repository": {"private": True}}
+    callers_event(tmp_path, monkeypatch, json.dumps(push).encode())
+    command = ["range-prepare", "--repo", REPO, "--commit", head, "--workspace", str(ws)]
+    assert fr.main([*command, "--main", "main"]) == 2
+    line = (
+        f"conventions: {LABELS[1]} ({OTHER_URL}) could not be read with the workflow's token: "
+        f"{GUESS}; {MISSING_TOKEN}; the review cannot run"
+    )
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert actions["summary"].read_text().splitlines()[-1] == line
+    assert not actions["output"].exists()
+
+
+def test_a_private_caller_whose_read_token_finds_no_document_misses_no_secret(
+    tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys
+) -> None:
+    """A read token reached the check: the line names it among the tokens the document was
+    asked for with, and as missing nowhere."""
+    ws, base, head = make_checkout(tmp_path, HEAD_CHANGES)
+    private_sibling(fake_gh, monkeypatch, READ_TOKEN)
+    (fake_gh / "missing-main").write_text("")
+    callers_event(tmp_path, monkeypatch)
+    assert prepare(REPO, ws, base, head) == 2
+    line = (
+        f"conventions: {LABELS[1]} ({OTHER_URL}) could not be read with {BOTH}: {GUESS}; the "
+        "review cannot run"
+    )
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[-1] == line
+    assert actions["summary"].read_text() == line + "\n"
+    nowhere_but_its_read(fake_gh, ws, actions, captured.out + captured.err)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"repository": {"private": false}}',
+        b'{"repository": {"private": "true"}}',
+        b'{"repository": {"private": 1}}',
+        b'{"repository": {}}',
+        b'{"repository": "xippios/sdk-usda-psd"}',
+        b'{"repository": null}',
+        b"{}",
+        b"[]",
+        b"no JSON",
+        b"\xff",
+        None,
+    ],
+    ids=[
+        "a public caller",
+        "a text",
+        "a number",
+        "no field",
+        "a repository of another shape",
+        "no repository",
+        "an empty event",
+        "a list",
+        "no JSON",
+        "no UTF-8",
+        "no file",
+    ],
+)
+def test_a_caller_that_the_event_does_not_call_private_gets_the_line_as_before(
+    tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys, content
+) -> None:
+    """A public caller, whose check uses no read token (.github#83), and an event that does not
+    read: the line names no secret."""
+    ws, base, head = make_checkout(tmp_path, HEAD_CHANGES)
+    private_sibling(fake_gh, monkeypatch, "")
+    callers_event(tmp_path, monkeypatch, content)
+    assert prepare(REPO, ws, base, head) == 2
+    line = (
+        f"conventions: {LABELS[1]} ({OTHER_URL}) could not be read with the workflow's token: "
+        f"{GUESS}; the review cannot run"
+    )
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert actions["summary"].read_text() == line + "\n"
+
+
+@pytest.mark.parametrize("error", FAILURES)
+def test_a_private_callers_read_that_fails_otherwise_names_no_missing_token(
+    tmp_path: Path, fake_gh: Path, actions: dict[str, Path], monkeypatch, capsys, error: str
+) -> None:
+    """GitHub did not say that it finds no such document, so no token is said to be missing."""
+    ws, base, head = make_checkout(tmp_path, HEAD_CHANGES)
+    private_sibling(fake_gh, monkeypatch, None, private=False)
+    (fake_gh / "fail-main").write_text(error + "\n")
+    callers_event(tmp_path, monkeypatch)
+    assert prepare(REPO, ws, base, head) == 2
+    line = (
+        f"conventions: {LABELS[1]} ({OTHER_URL}) could not be read with the workflow's token; "
+        "the review cannot run"
+    )
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert actions["summary"].read_text() == line + "\n"
+
+
+@pytest.mark.parametrize(
+    ("read_token", "said"),
+    [
+        (None, f"the workflow's token: {GUESS}; {MISSING_TOKEN}"),
+        (READ_TOKEN, f"{BOTH}: {GUESS}"),
+    ],
+    ids=["no token", "a token"],
+)
+def test_the_line_of_an_unread_document_holds_a_long_link_whole(
+    tmp_path: Path,
+    fake_gh: Path,
+    actions: dict[str, Path],
+    monkeypatch,
+    capsys,
+    read_token: str | None,
+    said: str,
+) -> None:
+    """The label and the link of a long path pass the 300 characters that an error's line is
+    cut to, and what the line says after them stands whole all the same."""
+    path = "docs/" + "a-folder-of-the-records/" * 8 + "conventions.md"
+    link = OTHER_URL.replace("docs/conventions.md", path)
+    files = {**BASE_FILES, "README.md": README.replace(OTHER_URL, link)}
+    ws, base, head = make_checkout(tmp_path, HEAD_CHANGES, base_files=files)
+    private_sibling(fake_gh, monkeypatch, read_token)
+    (fake_gh / "missing-main").write_text("")
+    callers_event(tmp_path, monkeypatch)
+    assert prepare(REPO, ws, base, head) == 2
+    line = (
+        f"conventions: sdk-core: {path} ({link}) could not be read with {said}; the review "
+        "cannot run"
+    )
+    assert len(f"sdk-core: {path} ({link})") > 300
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert actions["summary"].read_text() == line + "\n"
 
 
 def test_no_process_gets_the_read_token_but_the_read_that_needs_it(
