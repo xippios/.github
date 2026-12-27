@@ -3172,6 +3172,15 @@ def prepare(
                     "both runs are handed over (.github#206)",
                     summary,
                 )
+            elif answered_here and not same_run:
+                # That run has no finding to hand over, and the missing record is named all the
+                # same (fix round 1 of #254).
+                _notice(
+                    f"conventions: {OWN_RUN} built on the same commit, and its comment does not "
+                    "record the findings of the run on that commit, which gives none now, so the "
+                    "own run's findings alone are handed over (.github#206)",
+                    summary,
+                )
             runs.append(own)
         if runs:
             write_earlier(workspace, repo, review, runs_json, head, summary, runs=runs)

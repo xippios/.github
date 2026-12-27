@@ -986,11 +986,12 @@ export default defineConfig(shared, {
     which a newer run cancels the older one, since a newer range from a tag holds the older one's
     commits. Where no release tag is reachable from the commit, the gate writes `alone` as
     `true`, and the group holds the commit too, so no newer run of another commit cancels it and
-    each judges its own merge (https://github.com/xippios/.github/issues/166). It checks the
-    script out and runs the step `Key`, then checks the commit out with its full history and no
-    credential kept, which empties the workspace, then the script again, uv, and one call each
-    of `range-prepare`, `review` and `range-verdict`, the values in `env:` blocks. Prepare
-    refuses a link in place of `.sdk-gates` before the script runs from there.
+    each judges its own merge (https://github.com/xippios/.github/issues/166). The gate does the
+    same where its own read for `alone` fails (the reads, above). The job checks the script out
+    and runs the step `Key`, then checks the commit out with its full history and no credential
+    kept, which empties the workspace, then the script again, uv, and one call each of
+    `range-prepare`, `review` and `range-verdict`, the values in `env:` blocks. Prepare refuses a
+    link in place of `.sdk-gates` before the script runs from there.
   - **What a caller needs**: the trigger file `conventions.yml` with its job `range` and the
     permissions it grants, the secret `ANTHROPIC_API_KEY`, release tags `v` and a version on
     the commits a release ships, and a merge commit of each step's pull request on the default
