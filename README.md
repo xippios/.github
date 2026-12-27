@@ -165,10 +165,10 @@ export default defineConfig(shared, {
   also refuses a real source's name in what binds, check `conventions / names` (the names,
   below). It runs on a pull
   request's opening, push, reopening and edit, and on no other event of its caller (the events,
-  below). The calling file hands over the secrets `ANTHROPIC_API_KEY` and
-  `DOCUMENTS_READ_TOKEN`, both optional, by name, and no input. Permissions: `contents: read`,
-  `pull-requests: write`, `checks: read`. The variable `WORKFLOW_CONVENTIONS` switches it (the
-  switch, under the wiring below).
+  below). The calling file hands over the secrets `ANTHROPIC_API_KEY`, `DOCUMENTS_READ_TOKEN`,
+  `DOCUMENTS_READ_APP_CLIENT_ID` and `DOCUMENTS_READ_APP_PRIVATE_KEY`, all optional, by name, and
+  no input. Permissions: `contents: read`, `pull-requests: write`, `checks: read`. The variable
+  `WORKFLOW_CONVENTIONS` switches it (the switch, under the wiring below).
 
   Beside it, the reviewer judges a pull request against the plan of its package. The review runs
   `scripts/conventions.py`, which has `claude-opus-5-6`, at effort `xhigh`
@@ -258,20 +258,19 @@ export default defineConfig(shared, {
     anchor and a URL of the repository itself are read from its default branch; a URL of another
     repository's file is read from GitHub with the workflow's token, which reads a public
     repository, and where GitHub does not find the file with it, with the read token below,
-    which a private caller passes. A document that neither reads fails the check, naming the
-    document and the tokens it was read with. It is read at the ref its link names, unless the
-    head of the pull request
-    requires that repository's package in the `[project]` dependencies or optional
-    dependencies of its `pyproject.toml` and the link names a branch: then it is read at the
-    highest release tag of that repository, `v` and a release version, that the requirement
-    admits, as `~=0.3.0` admits `v0.3.2` and no `v0.4.0`
+    which a private caller passes or its app gives. A document that neither reads fails the check,
+    naming the document and the tokens it was read with. It is read at the ref its link names,
+    unless the head of the pull request requires that repository's package in the `[project]`
+    dependencies or optional dependencies of its `pyproject.toml` and the link names a branch: then
+    it is read at the highest release tag of that repository, `v` and a release version, that the
+    requirement admits, as `~=0.3.0` admits `v0.3.2` and no `v0.4.0`
     (https://github.com/xippios/.github/issues/70, as the human decided in
     https://github.com/xippios/.github/issues/74). The requirement is the head's, so a
     repository is judged by the documents of the release it is on, and the pull request that
     raises its requirement is the first judged by the newer ones
     (https://github.com/xippios/.github/issues/75). The package's name comes from that
     repository's own `pyproject.toml`, so the check names no repository; one that GitHub does
-    not find, with the read token too where the caller passes one, means no package. A link
+    not find, with the read token too where the check has one, means no package. A link
     that names a tag or a commit, and a repository whose package the head does not require,
     are read at the link's ref. Where no release tag fits, or the requirement names no version
     the check compares (a
@@ -301,10 +300,11 @@ export default defineConfig(shared, {
     "not found" asks again with the read token: for a listed document, that repository's
     `pyproject.toml` and its tags, so a private repository's document is read and its pin
     resolves as a public one's does. Any other failure fails the check as above, and the read
-    token never stands in for it. Without the secret, or with it empty, the check reads with
-    the workflow's token alone. Where GitHub then does not find a listed document and the
-    calling repository is private by `github.event.repository.private`, the line that ends the
-    review names the missing secret beside the link that it could not read
+    token never stands in for it. Without the secret, or with it empty, and without a token
+    from an app (below), the check reads with the workflow's token alone. Where GitHub then does
+    not find a listed document and the calling repository is private by
+    `github.event.repository.private`, the line that ends the review names the missing secret,
+    and an app's two as the other way to fill it, beside the link that it could not read
     (https://github.com/xippios/.github/issues/209). The token is in the environment of the
     step that prepares the review material alone, as the empty string where the caller is
     public, and the script hands it to `gh` as the `GH_TOKEN` of that one read,
@@ -316,6 +316,28 @@ export default defineConfig(shared, {
     secret can use it otherwise, and which repositories receive it is the organization's
     setting. A pull request from a fork or of Dependabot gets no secret, and the Gate below
     ends it before any read.
+  - **The token from an app** (ADR-0003, https://github.com/xippios/.github/issues/251): a caller
+    that reads its private repositories through a GitHub App passes the app's two secrets in place
+    of a stored token, `DOCUMENTS_READ_APP_CLIENT_ID` and `DOCUMENTS_READ_APP_PRIVATE_KEY`. Where
+    the calling repository is private and passes both and no `DOCUMENTS_READ_TOKEN`, the job of the
+    review mints a read token from them, for a pull request and for a range alike. The check uses
+    it as it uses the stored one, and its lines name either as `DOCUMENTS_READ_TOKEN`.
+    - **The two secrets** are the app's client ID and its private key. A caller that keeps the
+      app's numeric ID passes that in the client ID's place, since GitHub takes either
+      (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app).
+      Both reach only the step that mints, and any other step learns at most whether they were
+      passed.
+    - **The mint** is GitHub's own action `actions/create-github-app-token`. It asks for reading
+      contents alone, in the repositories of the caller's owner that the app is installed on, and
+      only the step that prepares the review material gets the token. The action revokes the token
+      as the job ends, and one that it could not revoke expires an hour after the mint.
+    - **Which way wins**: a stored `DOCUMENTS_READ_TOKEN` is read, and nothing is minted. A public
+      repository that passes the two reads as one that passes none, and the job summary of the job
+      `gate` says so as it does for the stored token. One of the two alone reads as none.
+    - **A mint that fails** fails the job before the material is prepared, so nothing is judged and
+      no comment is posted. The step that mints shows the error, as where the app is not installed
+      for the caller's owner or may not read contents. The review never goes on with the workflow's
+      token alone.
   - **The range**: on a release pull request the review judges everything from the last release
     tag to the head, since the pull request's own diff is the CHANGELOG and the bump. Where the
     run knows the version that the release ships, the last release tag is the highest release
@@ -809,10 +831,10 @@ export default defineConfig(shared, {
   `range / range`, after its gate tells whether a merge does, check `range / gate`. It runs on
   a push to `main` and on a dispatch, the events of the trigger file `conventions.yml` that are
   no pull request's (the trigger files, under the wiring below). The calling file hands over
-  the secrets `ANTHROPIC_API_KEY` and `DOCUMENTS_READ_TOKEN`, both optional, as to
-  `conventions.yml`, and no input. Permissions: `contents: read`, `pull-requests: write`,
-  `checks: read`, `issues: read`. The variable `WORKFLOW_CONVENTIONS` switches it (the switch,
-  under the wiring below).
+  the secrets `ANTHROPIC_API_KEY`, `DOCUMENTS_READ_TOKEN`, `DOCUMENTS_READ_APP_CLIENT_ID` and
+  `DOCUMENTS_READ_APP_PRIVATE_KEY`, all optional, as to `conventions.yml`, and no input.
+  Permissions: `contents: read`, `pull-requests: write`, `checks: read`, `issues: read`. The
+  variable `WORKFLOW_CONVENTIONS` switches it (the switch, under the wiring below).
 
   A trigger file grants these permissions from its start, since a caller that grants less than
   a called workflow asks for fails at its start.
@@ -885,8 +907,9 @@ export default defineConfig(shared, {
     reachable from the commit of the event, with the judge, the effort, the turn cap and
     the documents of the review of a release pull request, read as that review reads them: the
     README's `## Documents` on the default branch, another repository's document at the release
-    that the commit's requirement admits, and the read token for a private caller alone. That
-    tag is the highest release tag, `v` and a release version, on the commit or an ancestor of
+    that the commit's requirement admits, and the read token, stored or from an app, for a
+    private caller alone. That tag is the highest release tag, `v` and a release version, on the
+    commit or an ancestor of
     it, by the rule of a release pull request's range (above), and every release tag counts,
     since a push or a dispatch names no version. It
     judges no pull request: its material holds no description and no checks and names no
@@ -992,7 +1015,8 @@ export default defineConfig(shared, {
     each judges its own merge (https://github.com/xippios/.github/issues/166). The gate does the
     same where its own read for `alone` fails (the reads, above). The job checks the script out
     and runs the step `Key`, then checks the commit out with its full history and no credential
-    kept, which empties the workspace, then the script again, uv, and one call each of
+    kept, which empties the workspace, then the script again, uv, the mint of a read token where
+    the caller's app gives it (the token from an app, above), and one call each of
     `range-prepare`, `review` and `range-verdict`, the values in `env:` blocks. Prepare refuses a
     link in place of `.sdk-gates` before the script runs from there.
   - **What a caller needs**: the trigger file `conventions.yml` with its job `range` and the
@@ -1124,15 +1148,21 @@ passing on a pull request that condition skips
 | `adr-index.yml` | `adr-index` | `adr-index / adr-index` |
 
 A context joins the caller's job id and the callee's job name, so a required check names the
-slash-joined context and a caller keeps the job ids above. The caller passes the review its
-secrets by name, never `secrets: inherit`: `ANTHROPIC_API_KEY`, and `DOCUMENTS_READ_TOKEN`,
-which the review needs only in a private repository whose README lists a private repository's
-document (the read token under `conventions.yml` above). A trigger file fills
+slash-joined context and a caller keeps the job ids above.
+
+The caller passes the review its secrets by name, never `secrets: inherit`: `ANTHROPIC_API_KEY`,
+and `DOCUMENTS_READ_TOKEN`, which the review needs only in a private repository whose README lists
+a private repository's document (the read token under `conventions.yml` above). A trigger file fills
 `DOCUMENTS_READ_TOKEN` from the secret that its workspace keeps for reading its private
 repositories, as the web workspace does from `WEB_READ_TOKEN`, and a repository that reads no
-private document leaves the line out, which reads as none. Where a private repository's README
-links a document that GitHub does not find and no token reached the check, the review judges
-nothing, and the line that ends it names `DOCUMENTS_READ_TOKEN` beside the document's link
+private document leaves the line out, which reads as none. A workspace that reads them through a
+GitHub App passes the app's two secrets in that line's place, `DOCUMENTS_READ_APP_CLIENT_ID` and
+`DOCUMENTS_READ_APP_PRIVATE_KEY`, and the review mints the token (the token from an app, under
+`conventions.yml` above).
+
+Where a private repository's README links a document that GitHub does not find and no token reached
+the check, the review judges nothing, and the line that ends it names `DOCUMENTS_READ_TOKEN`, and an
+app's two secrets as the other way to fill it, beside the document's link
 (https://github.com/xippios/.github/issues/209). A caller grants the permissions the
 workflow it calls asks for; a caller that grants less fails at the start.
 
@@ -1194,6 +1224,15 @@ jobs:
       issues: read
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+A workspace whose repositories read private documents through a GitHub App adds two lines under each
+job's `secrets:` in place of the read token's one, filled from the two secrets that it keeps for the
+app:
+
+```yaml
+      DOCUMENTS_READ_APP_CLIENT_ID: ${{ secrets.EXAMPLE_APP_CLIENT_ID }}
+      DOCUMENTS_READ_APP_PRIVATE_KEY: ${{ secrets.EXAMPLE_APP_PRIVATE_KEY }}
 ```
 
 The trigger files `spelling.yml` and `adr-index.yml` run on a pull request's opening, push and
@@ -1305,11 +1344,11 @@ without `--edited` is that review. Both forms below look for the judged commit t
 reads the runs before with gh's login and prints which judged commit it builds on, or that it
 builds on none and why, before the review starts. It needs
 `gh` signed in, whose login stands for the workflow's token, and a `DOCUMENTS_READ_TOKEN` in the
-environment of the command is read as a private caller's workflow reads the secret, whatever the
-repository's visibility, since a dry run posts nothing. It needs the key in the
-environment of that one command, never on disk or in the shell's history, and tries a value
-of several lines key by key as the workflow does: `read -rs` prompts for one key without
-echo:
+environment of the command is read as a private caller's workflow reads its token, stored or from
+an app, whatever the repository's visibility, since a dry run posts nothing. It mints no token
+itself. It needs the key in the environment of that one command, never on disk or in the shell's
+history, and tries a value of several lines key by key as the workflow does: `read -rs` prompts for
+one key without echo:
 
 ```sh
 read -rs K && ANTHROPIC_API_KEY="$K" uv run --no-project \
