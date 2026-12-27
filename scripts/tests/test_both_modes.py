@@ -247,6 +247,18 @@ DIFFERENCES = {
         [new_line("1 finding", "none", "it"), blocks_now_line("2 findings", "them")],
     ),
     "none": ([], [before_as(DESCRIBED, "fixed")], []),
+    # A verdict file that another hand wrote or cut (fix round 1 of #249): an entry of the run
+    # before that does not read counts for nothing, and the comment is written all the same.
+    "an entry that is no object": (
+        [UNCOUNTED],
+        ["x", before_as(PASSED, "open", 1)],
+        [blocks_now_line("1 finding", "it")],
+    ),
+    "an open one whose finding is no number": (
+        [UNCOUNTED],
+        [{**before_as(PASSED, "open"), "finding": [1]}],
+        [new_line("1 finding", "1", "it")],
+    ),
 }
 
 
