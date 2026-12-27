@@ -484,7 +484,7 @@ export default defineConfig(shared, {
     The pull request's own run before keeps its states where it is another run, on the very
     head, off the line or below the commit built on: both runs' findings get their states, each
     finding once, and the comment lists each run's findings under the commit it judged, but
-    where that run answered the very commit built on and the head is that run's head or
+    where that run answered the very run built on and the head is that run's head or
     descends from it, its findings alone (the log and the runs kept, below). What a
     run builds on decides the range it judges, never whether an earlier finding gets its state.
     A first release builds on its own run before alone, and only on one that judged its whole
@@ -574,14 +574,19 @@ export default defineConfig(shared, {
     call it again`, which names the check by its kind alone: the form, the states of the run
     before, the description alone or the quote. The line holds no text of a finding, a quote or a
     document, since the log of a caller is public, and the judge gets its whole answer as before.
-    The comment's hidden line records the commit of the run on a range whose findings the run gave
-    their states, itself or through the pull request's own runs before (`answered`). Where a later
-    run builds on that very commit again and its head is that run's head or descends from it, as
-    on a run again on the same head, the pull request's own run before is handed over alone: it
-    gave each finding of that range's run its state already and carried the open ones in its own
-    words, so each is stated once, and the job summary says so. Where the head no longer holds
-    that run's head, as after a rebase that rewrote it, both runs are handed over, each finding
-    gets its state again, and a finding that both runs carried is stated twice, as before.
+    The comment's hidden line records the run on a range whose findings the run gave their
+    states, itself or through the pull request's own runs before: its commit (`answered`) and a
+    digest of its findings (`answered_findings`), since a second run on that commit can give
+    others (https://github.com/xippios/.github/issues/206). Where a later run builds on that
+    very run again, the same findings on the same commit, and its head is that run's head or
+    descends from it, as on a run again on the same head, the pull request's own run before is
+    handed over alone: it gave each finding of that range's run its state already and carried the
+    open ones in its own words, so each is stated once, and the job summary says so. Where the
+    head no longer holds that run's head, as after a rebase that rewrote it, both runs are handed
+    over, each finding gets its state again, and a finding that both runs carried is stated twice,
+    as before. Both are handed over too where a second run on the commit gave other findings, and
+    where the comment records no digest that reads, as one of the form before records none. The
+    job summary then says that the comment does not record the findings of the run on that commit.
     The hidden line also names the run that wrote it by its link,
     `https://github.com/<owner>/<repo>/actions/runs/<id>/attempts/<n>`, from `GITHUB_RUN_ID` and
     `GITHUB_RUN_ATTEMPT`, which every step of a run has, so no input is added. The Verdict step
@@ -815,10 +820,10 @@ export default defineConfig(shared, {
     `contents: read`, `pull-requests: read` and `issues: read`. The job times out after 5
     minutes. It writes `run`, `true` where the range is to be judged, `pr`, the number of the
     pull request whose merge made the commit or nothing, and `alone`, `true` where the range is
-    judged and no release tag is reachable from the commit, to its outputs, and one sentence of
-    what it decided and why to the log and the job summary. `run` is written last, after the
-    sentence, `pr` and `alone`, so an error after the decision fails the job and never leaves it
-    `true`.
+    judged and no release tag is reachable from the commit or its own read fails (the reads,
+    below), to its outputs, and one sentence of what it decided and why to the log and the job
+    summary. `run` is written last, after the sentence, `pr` and `alone`, so an error in writing
+    one of them fails the job and never leaves it `true`.
   - **A dispatch** always lets the range be judged, on any branch, and `pr` names the pull
     request whose merge made the commit where there is one.
   - **A push** is judged where the merge that made it completes a package, read in this order.
@@ -864,7 +869,14 @@ export default defineConfig(shared, {
     `gh` that fails, does not run or does not come back in its time, an answer that does not
     parse or one of another shape, a GraphQL answer with errors and a read past its fiftieth
     page end the job red with a line that names the call and the class of the error, never
-    its message, and `run` is never `true` then.
+    its message, and `run` is never `true` then. One read is the exception
+    (https://github.com/xippios/.github/issues/202): the read of the tags and their comparison
+    for `alone`, where the gate already lets the range be judged. It sets the group of the job
+    `range` and nothing else, so its error, the end of the gate's time included, takes no decided
+    run back. The gate then writes `alone` as `true`, and the decided run goes, with the call and
+    the class of the error in the gate's sentence. In a repository with a release tag a run that
+    a newer one would have canceled can then go to its end, where a red gate would leave a
+    package's last merge without its run.
   - **The range** (`conventions.py range-prepare`): the job `range` needs the job `gate` and
     runs where the gate wrote `run` as `true`. It judges the commits since the last release tag
     reachable from the commit of the event, with the judge, the effort, the turn cap and
