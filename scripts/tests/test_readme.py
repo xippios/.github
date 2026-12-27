@@ -17,6 +17,11 @@ permissions, and the variable that switches it, or that none does (step 2.1 of .
 The paragraph after the entries names an action only while a workflow uses it (step 1 of
 .github 0.7.1).
 
+The entry of `conventions.yml` names the ends of a review without a verdict in two lists, the ends
+that fail the check and those that try no other key. The tests read each reason of such an end from
+`scripts/conventions.py`, and `ENDS` gives by hand the words of the two lists for it (step 7 of
+.github 0.7.1, .github#247).
+
 The section on the forms names both ways a form arrives: as the pull request of the workspace's
 adoption run, and as the pull request of a branch whose worktree `coordinate worktree add` made in
 this repository's panel (.github#175)."""
@@ -33,6 +38,7 @@ README = (ROOT / "README.md").read_text()
 WORKFLOWS = ROOT / ".github" / "workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 CODEOWNERS = (ROOT / ".github" / "CODEOWNERS").read_text()
+SCRIPT = ast.parse((ROOT / "scripts" / "conventions.py").read_text())
 # The paths a coordinate root's `gates.yml` gives `spelling.yml` at coordinate-core 0.7.6.
 ROOT_PATHS = (
     "paths: rules docs/style docs/adr docs/adr.md docs/adr.json docs/reports README.md CLAUDE.md"
@@ -74,6 +80,36 @@ SWITCHES = {
 }
 # The checks of the workflows that no file calls, which the table of the wiring leaves out.
 OWN_CHECKS = {"ci.yml": "ci", "release.yml": "release"}
+# Where the two lists of the ends without a verdict stand, what opens each and what closes it.
+LISTS = (
+    ("No verdict (", ") fails the check"),
+    ("Any other end without a verdict (", ") tries no other key"),
+)
+# Each reason of a review without a verdict, a text up to its first value and another expression as
+# the script writes it, with what the first list and the second say of it. The second says nothing
+# of a refusal of every key and of a missing key, where no other key is left to try.
+API_ERROR = (
+    ["an API error"],
+    ["a server error or a lost connection once its tries are spent", "any other 400"],
+)
+UNREAD = "review material that does not read"
+UNKNOWN_STOP = "a stop that the script does not know"
+TWICE = "a turn that the model ended twice without a call of `submit_verdict`"
+INSIDE = "an error inside the script"
+ENDS = {
+    "api_error(exc)": API_ERROR,
+    "api_error(refused.error)": (["an API error"], []),
+    "API error on every key: ": (["an API error"], []),
+    "no_key()": (["a missing key"], []),
+    "the model refused, category ": (["a refusal"], ["a refusal of the model"]),
+    "the response reached max_tokens (": (["a `max_tokens` stop"], ["a `max_tokens` stop"]),
+    "the response stopped with stop_reason ": ([UNKNOWN_STOP], [UNKNOWN_STOP]),
+    "the model ended its turn twice without calling submit_verdict": ([TWICE], [TWICE]),
+    "the turn cap of ": (["the turn cap of 160"], ["the turn cap"]),
+    "one_line(str(exc))": ([UNREAD], [UNREAD]),
+    "meta.json gives no verdict that stands": ([UNREAD], [UNREAD]),
+    "internal error: ": ([INSIDE], [INSIDE]),
+}
 
 
 def first_paragraph(name: str) -> str:
@@ -108,6 +144,49 @@ def check_context(name: str) -> str:
     workflow that no file calls."""
     found = re.search(rf"^\| `{re.escape(name)}` \| `[a-z-]+` \| `([^`]+)` \|$", README, re.M)
     return found.group(1) if found else OWN_CHECKS[name]
+
+
+def named(value: ast.expr) -> str:
+    """A reason as `ENDS` names it."""
+    if isinstance(value, ast.JoinedStr):
+        value = value.values[0]
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value.value
+    return ast.unparse(value)
+
+
+def reasons() -> set[str]:
+    """Every reason that a function of the script gives an outcome, by `outcome.reason = …` or by
+    `Outcome(reason=…)`. A name stands for what its function assigns to it, and what `+=` adds to a
+    reason is no end of its own."""
+    found: set[str] = set()
+    for function in ast.walk(SCRIPT):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        given: list[ast.expr] = []
+        assigned: dict[str, list[ast.expr]] = {}
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call):
+                given += [keyword.value for keyword in node.keywords if keyword.arg == "reason"]
+            if not isinstance(node, ast.Assign):
+                continue
+            for target in node.targets:
+                if isinstance(target, ast.Attribute) and target.attr == "reason":
+                    given.append(node.value)
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
+        for value in given:
+            of_name = assigned.get(value.id) if isinstance(value, ast.Name) else None
+            found |= {named(each) for each in of_name or [value]}
+    return found
+
+
+def listed_ends(number: int) -> list[str]:
+    """The items of the README's list ``number`` of the ends without a verdict."""
+    opening, closing = LISTS[number]
+    flat = " ".join(README.split())
+    assert flat.count(opening) == 1
+    return flat.split(opening, 1)[1].split(closing, 1)[0].split(", ")
 
 
 def test_the_readme_is_titled_by_the_repositorys_name() -> None:
@@ -279,3 +358,29 @@ def test_the_rest_of_an_entry_repeats_neither_the_permissions_nor_the_switch(nam
     entry = " ".join(entry.split("\n- **`.github/workflows/", 1)[0].split("\n## ", 1)[0].split())
     assert entry.count("Permissions:") == 1
     assert entry.count("switches it") == 1
+
+
+# --- the ends of a review without a verdict ----------------------------------------------
+
+
+def test_each_reason_of_the_script_has_its_words() -> None:
+    """A reason that the script gains fails here until `ENDS` says the README's words for it."""
+    assert reasons() == set(ENDS)
+
+
+@pytest.mark.parametrize("reason", ENDS)
+def test_both_lists_of_the_readme_name_each_end_without_a_verdict(reason: str) -> None:
+    left_out = [
+        (LISTS[number][0], word)
+        for number, words in enumerate(ENDS[reason])
+        for word in words
+        if word not in listed_ends(number)
+    ]
+    assert left_out == []
+
+
+@pytest.mark.parametrize("number", range(len(LISTS)))
+def test_the_two_lists_name_no_end_that_the_script_does_not_have(number: int) -> None:
+    listed = listed_ends(number)
+    assert set(listed) <= {word for words in ENDS.values() for word in words[number]}
+    assert len(listed) == len(set(listed))
