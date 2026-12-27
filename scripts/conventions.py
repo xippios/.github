@@ -156,8 +156,10 @@ inside a regular expression too, as an ``is_error`` result.
 
 The job log is public: the script prints paths, counts, the verdict and redacted error
 text, never a file's content, a tool result, the prompt, an upstream's message or the cost
-estimate, which goes to ``--out`` alone. Every key of ``ANTHROPIC_API_KEY``, and anything that
-looks like an Anthropic key or a GitHub token, is redacted from everything it prints or writes.
+estimate, which goes to ``--out`` alone. Its lines on a review, the findings it writes and the
+comment it posts pass ``redact`` (.github#257): every key of ``ANTHROPIC_API_KEY`` and every token
+that the step holds in ``GH_TOKEN`` and ``DOCUMENTS_READ_TOKEN`` is replaced by its value, whatever
+its form, and so is anything that looks like an Anthropic key or a GitHub token.
 
 Exit status: 0 ``ready``, 1 ``not ready``, 2 no verdict (the review could not run, or ended
 without one: no key, an API error, a refusal, a ``max_tokens`` stop, a stop the script does
@@ -273,9 +275,22 @@ ERROR_CHARS = 300
 # which together pass the characters that another error's line is cut to.
 UNREAD_CHARS = 2000
 
-# An Anthropic key, a GitHub token of any kind: the Verdict step's pattern.
-KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]+|gh[opsur]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+")
+# An Anthropic key, a GitHub token of any kind. The stateless form of an installation token
+# (.github#257) stands before the legacy one: the number of its app, an underscore and a JWT, whose
+# parts are joined by dots. A dot before a space or an end is the sentence's and stays.
+KEY = re.compile(
+    r"sk-ant-[A-Za-z0-9_-]+"
+    r"|gh[opsur]_[0-9]+_[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*"
+    r"|gh[opsur]_[A-Za-z0-9]+"
+    r"|github_pat_[A-Za-z0-9_]+"
+)
 REDACTED = "[redacted]"
+# The variables that hold a key or a token in the steps that run the script, whose values are
+# replaced whatever their form (.github#257): the review's keys, the workflow's token and the
+# caller's read token. A shorter value than MIN_HELD is neither, and as a word or a letter it would
+# be replaced all through a text.
+HELD_ENVS = (KEY_ENV, "GH_TOKEN", READ_TOKEN_ENV)
+MIN_HELD = 8
 
 REVIEW_DIR = ".review"
 DOCUMENTS_DIR = "documents"
@@ -1274,14 +1289,24 @@ def no_key() -> str:
     return f"{KEY_ENV} holds no key" if os.environ.get(KEY_ENV) else f"{KEY_ENV} is not set"
 
 
-def redact(text: str) -> str:
-    """``text`` with every key of the secret and anything that looks like a key replaced.
+def held() -> list[str]:
+    """The keys and the tokens that the step holds (``HELD_ENVS``), the longest first.
 
-    The secret's own keys go first, whatever their form, then the patterns of a key or a
-    token.
+    Each variable is read as ``keys_of`` reads the secret, so a blank value holds none, and a
+    value of fewer than ``MIN_HELD`` characters is left out.
     """
-    for key in sorted(keys_of(os.environ.get(KEY_ENV)), key=len, reverse=True):
-        text = text.replace(key, REDACTED)
+    values = [value for name in HELD_ENVS for value in keys_of(os.environ.get(name))]
+    return sorted((value for value in values if len(value) >= MIN_HELD), key=len, reverse=True)
+
+
+def redact(text: str) -> str:
+    """``text`` with every key and token of the step and anything that looks like one replaced.
+
+    The step's own go first by their value, whatever their form (``held``), the longest first,
+    so one that holds another is replaced whole. Then the patterns of a key or a token.
+    """
+    for value in held():
+        text = text.replace(value, REDACTED)
     return KEY.sub(REDACTED, text)
 
 
@@ -4462,7 +4487,7 @@ class Outcome:
         )
 
     def redacted_findings(self) -> list[dict[str, object]]:
-        """The findings with anything that looks like a key or a token redacted."""
+        """The findings with every key and token redacted, as ``redact`` finds them."""
         return [_redacted(f) for f in self.findings]
 
     def redacted_earlier(self) -> dict[str, object] | None:
@@ -4507,7 +4532,7 @@ class Outcome:
 
 
 def _redacted(finding: Mapping[str, object]) -> dict[str, object]:
-    """``finding`` with anything that looks like a key or a token redacted."""
+    """``finding`` with every key and token redacted, as ``redact`` finds them."""
     return {
         **finding,
         "document": redact(str(finding.get("document") or "")),

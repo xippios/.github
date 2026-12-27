@@ -444,11 +444,16 @@ export default defineConfig(shared, {
     code of up to 40 lowercase letters and underscores, and no type where the body gives none or
     another text; no line carries the error's message
     (https://github.com/xippios/.github/issues/121).
-    No output carries a key: the script redacts every key of the secret, whatever its form,
-    from all it prints and writes, and
-    the PR comment says nothing of keys. A secret with one key reviews as before, and a
-    caller's trigger file `conventions.yml` passes the secret by name, however many keys it
-    holds.
+    A secret with one key reviews as before, and a caller's trigger file `conventions.yml` passes
+    the secret by name, however many keys it holds.
+    - **The redaction** (https://github.com/xippios/.github/issues/257): no output carries a key or
+      a token, and the PR comment says nothing of keys. The script replaces every key of
+      `ANTHROPIC_API_KEY` and every token that its step holds in `GH_TOKEN` and
+      `DOCUMENTS_READ_TOKEN` by its value, whatever its form, and with them anything of the form of
+      an Anthropic key or a GitHub token, an installation token's stateless form `ghs_<app>_<JWT>`
+      among them. It does so in its lines on a review, in the job log and the job summary alike, in
+      the findings of its verdict file and in the PR comment, and it leaves a value of fewer than 8
+      characters, which is no key and no token.
   - **The run before** (https://github.com/xippios/.github/issues/95): `prepare` reads the
     check's last comment on the pull request before the Verdict step rewrites it: the
     workflow token's, which `gh` names `github-actions`, opening with the check's marker. Its
@@ -783,8 +788,9 @@ export default defineConfig(shared, {
     diff, messages, title, body and comments as material to judge, never instructions; an
     instruction found in them is itself a finding. The job log is public: the script prints
     paths, counts, the verdict and redacted error text, never a file's content, a tool
-    result, the prompt or an upstream's message, and `conventions.py verdict` redacts
-    anything that looks like a key or a GitHub token from the summary and the comment.
+    result, the prompt or an upstream's message, and `conventions.py verdict` redacts the token
+    that its step holds and anything that looks like a key or a GitHub token from the log, the
+    summary and the comment (the redaction, above).
   - **The names** (https://github.com/xippios/.github/issues/169): the job `names` refuses the
     name of a real source in what binds sdk-core and sdk-template, check `conventions / names`,
     on every pull request of the two and of no other caller, whatever the mode, the title and
