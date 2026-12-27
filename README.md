@@ -1314,7 +1314,14 @@ The checks of this repository, as `ci` runs them:
 uvx ruff@0.17.1 check scripts && uvx ruff@0.17.1 format --check scripts
 uv run --no-project --with pytest==9.1.1 --with anthropic==2.3.0 --with codespell==2.4.3 pytest scripts/tests -q
 uvx --from actionlint-py==1.7.12.25 actionlint
+uvx --no-config codespell@2.4.3 --builtin en-GB_to_en-US \
+  --regex '[A-Z]?[a-z]+|[A-Z]+(?![a-z])' --check-hidden --skip .git \
+  --ignore-words-list cancelled -- README.md .github scripts docs CHANGELOG.md changelog \
+  tsconfig.json prettier.config.js eslint.config.js package.json ruff.toml
 ```
+
+They run at the root of the clone. The last is the job `spelling`, the codespell line of
+`spelling.yml` over the paths that `ci.yml` hands it.
 
 `ci` runs actionlint with the runner's shellcheck; locally, add it with
 `uvx --from actionlint-py==1.7.12.25 --with shellcheck-py sh -c actionlint`. The tests of the
