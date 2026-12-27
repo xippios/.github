@@ -105,14 +105,15 @@ and without uv; the review imports ``anthropic`` where it calls the API.
   summary, the log and the pull request.
 - ``range-gate`` reads the environment of the job ``gate`` of conventions-range.yml, with the
   workflow's token alone, and writes ``pr``, ``alone`` and ``run`` to the step's outputs,
-  ``alone`` ``true`` where a judged commit has no release tag reachable, and one sentence to the
-  log and the job summary: a dispatch always judges the range, and a push to the default
-  branch judges it where the pull request whose merge made the commit is no release PR, carries
-  a milestone and closes every open step of it (step 3 of .github 0.5.0). A push whose answer
-  names no such pull request is asked again after a few seconds, a few times, before the gate
-  says that no merge made the commit (``merged_pull_of_push``, .github#179). Where a step is
-  left open and no release tag is reachable from the commit (``release_tag_reachable``), the
-  push judges it too, each merge on its own change (step 4 of .github 0.6.0, .github#166).
+  ``alone`` ``true`` where a judged commit has no release tag reachable, or where the read for
+  ``alone`` itself failed (.github#202), and one sentence to the log and the job summary: a
+  dispatch always judges the range, and a push to the default branch judges it where the pull
+  request whose merge made the commit is no release PR, carries a milestone and closes every
+  open step of it (step 3 of .github 0.5.0). A push whose answer names no such pull request is
+  asked again after a few seconds, a few times, before the gate says that no merge made the
+  commit (``merged_pull_of_push``, .github#179). Where a step is left open and no release tag is
+  reachable from the commit (``release_tag_reachable``), the push judges it too, each merge on
+  its own change (step 4 of .github 0.6.0, .github#166).
 - ``range-key``, ``range-prepare`` and ``range-verdict`` are the steps of the job ``range`` of
   conventions-range.yml (step 3.1 of .github 0.5.0), which runs ``review`` between the last
   two. ``range-key`` fails where the caller passed no key, with the sentence of ``gate``,
@@ -391,9 +392,12 @@ CHECK_AUTHORS = frozenset({"github-actions", "github-actions[bot]"})
 # findings, as JSON with `<` and `>` escaped, so no text ends the HTML comment early.
 RUN_LINE = re.compile(r"^<!-- conventions-run: (.*) -->$", re.M)
 # The commit of the run on a range whose findings a run of a pull request gave their states,
-# itself or through its own runs before, which its hidden line records (.github#145): a later run
-# that builds on that commit again hands over the pull request's own run before alone.
+# itself or through its own runs before, which its hidden line records (.github#145), and the
+# digest of those findings (``findings_digest``), since a second run on that commit can give others
+# (.github#206): a later run that builds on that very run again hands over the pull request's own
+# run before alone.
 ANSWERED = "answered"
+ANSWERED_FINDINGS = "answered_findings"
 # The runs that the comment keeps (.github#132): the hidden line names the run that wrote it,
 # by its link, and every earlier run whose comment it replaced, oldest first, each by its head,
 # its link, its verdict, its counts and its findings without their quotes (``ITEMS_KEY``, fix
@@ -2131,14 +2135,35 @@ class EarlierRun:
     # line of the form before, after which an edit's run judges as a push does.
     judged: Judged | None = None
     # The commit of the run on a range whose findings that run gave their states, itself or
-    # through its own runs before (.github#145); None where its hidden line records none.
+    # through its own runs before (.github#145), and the digest of those findings (.github#206);
+    # None where its hidden line records none, the digest on a line of the form before too.
     answered: str | None = None
+    answered_findings: str | None = None
     # The link of the run that wrote the comment, the earlier runs that the comment keeps, oldest
     # first, and how many older ones it left out (.github#132); a line of the form before names
     # none of them.
     run: str | None = None
     history: list[dict[str, object]] = field(default_factory=list)
     dropped: int = 0
+
+    def answers(self) -> dict[str, str]:
+        """The run that this run answered, as the hidden line and ``meta.json`` record it."""
+        return answered_of({ANSWERED: self.answered, ANSWERED_FINDINGS: self.answered_findings})
+
+
+def answered_of(record: Mapping[str, object]) -> dict[str, str]:
+    """The run answered that ``record`` names: its commit and the digest of its findings.
+
+    ``record`` is a hidden line's JSON, a verdict file's ``range`` or ``meta.json``. Each stands
+    under its key, ``ANSWERED`` and ``ANSWERED_FINDINGS``, where it reads: a line of the form before
+    names the commit alone (.github#206), and a digest without its commit names no run.
+    """
+    commit, findings = record.get(ANSWERED), record.get(ANSWERED_FINDINGS)
+    if not (isinstance(commit, str) and SHA.fullmatch(commit)):
+        return {}
+    if not (isinstance(findings, str) and DIGEST.fullmatch(findings)):
+        return {ANSWERED: commit}
+    return {ANSWERED: commit, ANSWERED_FINDINGS: findings}
 
 
 def finding_problem(finding: object) -> str | None:
@@ -2185,6 +2210,20 @@ def finding_fields(finding: Mapping[str, object]) -> dict[str, object]:
     return {**{key: finding.get(key) for key in FINDING_KEYS}, **quoted(finding)}
 
 
+def finding_key(finding: Mapping[str, object]) -> str:
+    """``finding`` by its fields, its quote included: two findings of one key are one."""
+    return json.dumps(finding_fields(finding), sort_keys=True)
+
+
+def findings_digest(findings: Sequence[Mapping[str, object]]) -> str:
+    """The digest that tells the run that gave ``findings`` from another on its commit.
+
+    Every field of each finding counts and their order does not, so a second run that gave the same
+    findings counts as the first, after which each already has its state (.github#206).
+    """
+    return digest(json.dumps(sorted(finding_key(finding) for finding in findings)))
+
+
 def _comments(data: object) -> list[tuple[str, str, str]]:
     """``(author, body, created)`` of each comment in ``gh pr view``'s JSON, in its order."""
     comments = data.get("comments") if isinstance(data, dict) else None
@@ -2222,7 +2261,7 @@ def run_state(body: str) -> EarlierRun | None:
     head and its findings counts as none: the review then judges as on a first run. A line that
     says its run judged every commit from the first one (``FROM_FIRST``, step 4 of .github 0.6.0)
     gives ``from_first``; a line of the form before says nothing of it and reads as before. The
-    commit answered (``ANSWERED``), the run's link and the runs the comment keeps (step 7 of
+    run answered (``answered_of``), the run's link and the runs the comment keeps (step 7 of
     .github 0.6.0) read where the line names them, and a line of the form before, or a list of
     runs that does not read, gives none of them and reads as before.
     """
@@ -2239,7 +2278,7 @@ def run_state(body: str) -> EarlierRun | None:
         return None
     if any(finding_problem(finding) for finding in findings):
         return None
-    answered, link = run.get(ANSWERED), run.get(RUN_KEY)
+    answered, link = answered_of(run), run.get(RUN_KEY)
     history, dropped = kept_of(run.get(RUNS_KEY), run.get(DROPPED_KEY))
     return EarlierRun(
         head,
@@ -2247,7 +2286,8 @@ def run_state(body: str) -> EarlierRun | None:
         ready=run_ready(body, findings),
         from_first=run.get(FROM_FIRST) is True,
         judged=judged_of(run.get(RECORD)),
-        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
+        answered=answered.get(ANSWERED),
+        answered_findings=answered.get(ANSWERED_FINDINGS),
         run=link if isinstance(link, str) and RUN_LINK.fullmatch(link) else None,
         history=history,
         dropped=dropped,
@@ -2629,15 +2669,16 @@ def run_from_verdict(path: Path, repo: str, pr: int) -> EarlierRun:
         )
     ready = data["verdict"] == "ready" and not any(finding["blocking"] for finding in findings)
     # A first release's verdict file names where it judged from, as its comment's hidden line
-    # does (fix round 1 of #200), and the commit it answered (.github#145).
+    # does (fix round 1 of #200), and the run it answered (.github#145, .github#206).
     judged = data.get("range") if isinstance(data.get("range"), dict) else {}
-    answered = judged.get(ANSWERED)
+    answered = answered_of(judged)
     return EarlierRun(
         head,
         findings,
         ready=ready,
         from_first=judged_whole_package(judged),
-        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
+        answered=answered.get(ANSWERED),
+        answered_findings=answered.get(ANSWERED_FINDINGS),
     )
 
 
@@ -2721,7 +2762,7 @@ def write_earlier(
         for finding in run.findings:
             # A finding that two runs gave, the second carrying the first's, is stated once:
             # where every field agrees, its quote included (step 6 of .github 0.5.0).
-            key = json.dumps(finding_fields(finding), sort_keys=True)
+            key = finding_key(finding)
             if key in seen:
                 continue
             seen.add(key)
@@ -2967,8 +3008,8 @@ def prepare(
                 "unread": None,
                 "own": None,
                 RECORD: now.as_dict(),
-                # A description's run keeps the commit that the run before answered (.github#145).
-                **({ANSWERED: run.answered} if run.answered is not None else {}),
+                # A description's run keeps the run that the run before answered (.github#145).
+                **run.answers(),
             }
             return prepare_edit(case, differs, run, coordinates, workspace, pr_json, summary)
     if release:
@@ -3000,11 +3041,12 @@ def prepare(
         else:
             start = since if tag is not None else _merge_base(workspace, base, head)
             built, unread = find_built(repo, workspace, start, head, own)
-    # The commit of the run on a range whose findings this run gives their states: the one it builds
-    # on, or the one its own run before answered, whose findings it hands over (.github#145).
-    answered = own.answered if own is not None else None
+    # The run on a range whose findings this run gives their states, by its commit and the digest
+    # of its findings (.github#206): the one it builds on, or the one its own run before answered,
+    # whose findings it hands over (.github#145).
+    answered = own.answers() if own is not None else {}
     if built is not None and built.by == BY_RANGE:
-        answered = built.commit
+        answered = {ANSWERED: built.commit, ANSWERED_FINDINGS: findings_digest(built.findings)}
     # The whole judged range, which the lines of a carried finding speak of (fix round 1 of #199).
     empty = _git(workspace, "hash-object", "-t", "tree", os.devnull).decode().strip()
     whole = (f"{since}...{head}",) if since is not None else (empty, head)
@@ -3086,7 +3128,7 @@ def prepare(
         "unread": unread,
         "own": own_commits(workspace, main, base, since, head),
         RECORD: now.as_dict(),
-        **({ANSWERED: answered} if answered is not None else {}),
+        **answered,
     }
     (review / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     for name in sorted(p.name for p in review.iterdir()):
@@ -3105,7 +3147,11 @@ def prepare(
         # run, on this head, off the line or below the commit built on, each finding once.
         runs = [EarlierRun(built.commit, built.findings)] if built.findings else []
         answered_here = own is not None and own.answered == built.commit
-        if answered_here and built.by != BY_PULL and _descends(workspace, own.head, head):
+        # A second run on that commit can give findings that the own run never held, so the run it
+        # answered is told by its findings too; a comment of the form before records none of them,
+        # and both runs are handed over (.github#206).
+        same_run = answered_here and own.answered_findings == findings_digest(built.findings)
+        if same_run and built.by != BY_PULL and _descends(workspace, own.head, head):
             # That run gave each finding of the run built on its state already and carried the
             # open ones in its own words: its findings alone, so each is stated once (.github#145).
             # Only where the head holds that run's head: after a rebase that rewrote it, a
@@ -3119,6 +3165,22 @@ def prepare(
                 summary,
             )
         elif own is not None and built.by != BY_PULL:
+            if answered_here and not same_run and runs:
+                _notice(
+                    f"conventions: {OWN_RUN} built on the same commit, and its comment does not "
+                    "record the findings that the run on that commit gives now, so the findings of "
+                    "both runs are handed over (.github#206)",
+                    summary,
+                )
+            elif answered_here and not same_run:
+                # That run has no finding to hand over, and the missing record is named all the
+                # same (fix round 1 of #254).
+                _notice(
+                    f"conventions: {OWN_RUN} built on the same commit, and its comment does not "
+                    "record the findings of the run on that commit, which gives none now, so the "
+                    "own run's findings alone are handed over (.github#206)",
+                    summary,
+                )
             runs.append(own)
         if runs:
             write_earlier(workspace, repo, review, runs_json, head, summary, runs=runs)
@@ -4480,9 +4542,9 @@ class Material:
     # What the review judges, which its comment's hidden line records (fix round 1 of #204); None
     # on a range and for a meta.json of the form before.
     judged: Judged | None = None
-    # The commit of the run on a range whose findings the review gives their states, itself or
-    # through the pull request's own runs before, which the hidden line records (.github#145).
-    answered: str | None = None
+    # The run on a range whose findings the review gives their states, itself or through the pull
+    # request's own runs before, as the hidden line records it (``answered_of``, .github#145).
+    answered: dict[str, str] | None = None
 
 
 def _label(path: Path, workspace: Path) -> str:
@@ -4506,7 +4568,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         package, package_unread = meta.get("package"), meta.get("package_unread")
         edit = meta.get(EDIT)
         judged = judged_of(meta.get(RECORD))
-        answered = meta.get(ANSWERED)
+        answered = answered_of(meta)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise PrepareError(f"{review_label}/meta.json is missing or unreadable") from exc
     if edit is not None and not (
@@ -4573,7 +4635,7 @@ def load_material(workspace: Path, review: Path) -> Material:
         package=package,
         package_unread=package_unread,
         judged=judged,
-        answered=answered if isinstance(answered, str) and SHA.fullmatch(answered) else None,
+        answered=answered,
         edit=None
         if edit is None
         else {
@@ -5398,8 +5460,8 @@ def review(
         ),
         **built,
     }
-    # The commit answered, which the comment's hidden line records (.github#145).
-    answered = {ANSWERED: material.answered} if material.answered is not None else {}
+    # The run answered, which the comment's hidden line records (.github#145).
+    answered = material.answered or {}
     outcome.range.update(answered)
     if material.edit is not None:
         # The description alone, at the head that the run before judged (step 6 of .github 0.6.0):
@@ -6010,7 +6072,9 @@ def range_gate(summary: str | None) -> int:
     job summary; it exits 1 where it cannot decide, and ``run`` is never ``true`` then. Where it
     judges the range, it writes ``alone`` as ``true`` where no release tag is reachable from the
     commit, so the job's group holds the commit and no newer run cancels this one (fix round 1 of
-    #200); a read of the tags that fails fails the gate as every read does.
+    #200). A read that fails fails the gate, but for one: where the decision did not read the tags,
+    the read for ``alone`` sets the job's group and nothing else, so its error writes ``alone`` as
+    ``true``, the sentence names it, and the decided run goes (.github#202).
 
     A dispatch always judges the range, on any ref, and ``pr`` names the pull request whose
     merge made the commit where there is one; it asks once. A push judges it where it is to the
@@ -6024,9 +6088,9 @@ def range_gate(summary: str | None) -> int:
     change (step 4 of .github 0.6.0, .github#166).
 
     A call of gh gets at most GATE_CALL_SECONDS and all of them together GATE_SECONDS
-    (``Budget``). ``run`` is written last, after the sentence and ``pr``, so an error after the
-    decision fails the job and never leaves ``run`` as ``true``; where the gate cannot decide,
-    ``run`` is ``false`` before anything else is written.
+    (``Budget``). ``run`` is written last, after the sentence, ``pr`` and ``alone``, so an error in
+    writing one of them fails the job and never leaves ``run`` as ``true``; where the gate cannot
+    decide, ``run`` is ``false`` before anything else is written.
     """
     budget = Budget(
         gate_limit(CALL_LIMIT_ENV, GATE_CALL_SECONDS), gate_limit(TOTAL_LIMIT_ENV, GATE_SECONDS)
@@ -6043,19 +6107,31 @@ def range_gate(summary: str | None) -> int:
             budget,
             known,
         )
-        # A run without a release tag judges its own commit alone, so no newer run of another
-        # commit may cancel it: `alone` puts the commit into its group (fix round 1 of #200).
-        if run and "reachable" not in known:
-            known["reachable"] = release_tag_reachable(repo, sha, budget)
     except GateError as exc:
         _output("run", "false")
         _output("pr", "")
         _output("alone", "false")
         _say(f"{NOT_JUDGED} {exc}.", summary)
         return 1
+    # A run without a release tag judges its own commit alone, so no newer run of another commit
+    # may cancel it: `alone` puts the commit into its group (fix round 1 of #200).
+    alone = False
+    if run:
+        try:
+            if "reachable" not in known:
+                known["reachable"] = release_tag_reachable(repo, sha, budget)
+            alone = not known["reachable"]
+        except GateError as exc:
+            # The run is decided, and this read sets its group and nothing else: `alone` can cost
+            # a run that a newer one would have canceled, a failed gate the decided run itself
+            # (.github#202).
+            alone = True
+            line = (
+                f"{line.removesuffix('.')}; no newer run of another commit cancels it, since {exc}."
+            )
     _say(line, summary)
     _output("pr", pr)
-    _output("alone", "true" if run and not known["reachable"] else "false")
+    _output("alone", "true" if alone else "false")
     _output("run", "true" if run else "false")
     return 0
 
@@ -6263,7 +6339,7 @@ def run_line(
     *,
     from_first: bool = False,
     judged: Judged | None = None,
-    answered: str | None = None,
+    answered: Mapping[str, str] | None = None,
     link: str | None = None,
     kept: Sequence[Mapping[str, object]] = (),
     dropped: int = 0,
@@ -6276,8 +6352,9 @@ def run_line(
     commit from the first one says so (``FROM_FIRST``, step 4 of .github 0.6.0); any other run's
     line is written as before that step. A run of a pull request records what it judged
     (``judged``, fix round 1 of #204), which an edit's run compares with the pull request now, and
-    the commit it answered (``answered``, .github#145). The run's link and the earlier runs the
-    comment keeps, with how many it left out (.github#132), stand where there are any.
+    the run it answered (``answered``, .github#145), by its commit and the digest of its findings
+    (.github#206). The run's link and the earlier runs the comment keeps, with how many it left out
+    (.github#132), stand where there are any.
     """
     run: dict[str, object] = {"head": head, "findings": [finding_fields(f) for f in findings]}
     if from_first:
@@ -6285,7 +6362,7 @@ def run_line(
     if judged is not None:
         run[RECORD] = judged.as_dict()
     if answered is not None:
-        run[ANSWERED] = answered
+        run.update(answered)
     if link is not None:
         run[RUN_KEY] = link
     if kept or dropped:
@@ -6403,7 +6480,7 @@ def verdict_comment(
     finding ends in its words; its hidden line says that the run judged a first release's whole
     package where the run before did. Its line ``Not read:`` says what of the pull request it did
     not read, and the lines of ``differing_lines`` where it judged otherwise than the run before
-    (.github#207). A run of a pull request records the commit it answered (.github#145). ``run`` is
+    (.github#207). A run of a pull request records the run it answered (.github#145). ``run`` is
     the link of the run that writes the comment, and ``replaced`` the run of the comment it
     replaces, whose runs it keeps with that run's own, a line each, oldest first, each with its
     findings in a collapsed block (fix round 1 of #205), within ``COMMENT_BYTES``: the oldest runs
@@ -6570,8 +6647,7 @@ def verdict_comment(
     )
     from_first = whole == "the pull request" and whole_package
     record = judged_of(result.get(RECORD)) if whole == "the pull request" else None
-    answered = judged.get(ANSWERED) if whole == "the pull request" else None
-    answered = answered if isinstance(answered, str) and SHA.fullmatch(answered) else None
+    answered = answered_of(judged) if whole == "the pull request" else None
     # The earlier runs, the newest within the bytes that GitHub takes (.github#132).
     kept, dropped = runs_kept(replaced)
     kept = [dict(entry) for entry in kept]

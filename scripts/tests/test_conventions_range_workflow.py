@@ -752,6 +752,15 @@ def test_the_readme_says_what_the_gate_decides_case_by_case() -> None:
     assert "coordinate-core/issues" not in flat
 
 
+def test_the_readmes_reads_name_the_one_read_whose_error_drops_no_run() -> None:
+    """Step 5 of .github 0.7.1: the item on the reads, which says that an error fails closed, cites
+    .github#202 and names what the gate writes where the read for `alone` fails."""
+    reads = entry().split("**The reads**", 1)[1].split(" - **", 1)[0]
+    assert "An error fails closed" in reads
+    assert "(https://github.com/xippios/.github/issues/202)" in reads
+    assert "`alone` as `true`" in reads
+
+
 def test_the_readme_says_that_a_push_asks_again_before_no_merge_made_it() -> None:
     """.github#179: the entry names the waits as the script holds them, that they fit in the
     gate's time, and that a dispatch asks once."""

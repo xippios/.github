@@ -2,9 +2,15 @@
 
 A `submit_verdict` that the script refuses writes one line to the job log, which names the turn
 and the check that refused it by its kind alone (.github#167). A finding that the pull request's
-own run carried in its own words is stated once, not for both runs (.github#145). The comment
-keeps every earlier run whose comment it replaces, each with the link of its run, within GitHub's
-limit on a comment (.github#132). A comment of every form before the step reads as before.
+own run carried in its own words is stated once, not for both runs (.github#145), where the run
+built on is the one that the own run answered, told by its commit and a digest of its findings
+(step 5 of .github 0.7.1, .github#206). The comment keeps every earlier run whose comment it
+replaces, each with the link of its run, within GitHub's limit on a comment (.github#132). A comment
+of every form before the step reads as before.
+
+The script writes the comments that a test reads back. The findings are shaped by hand, and so are
+the verdict files that those comments are written from, but for the runs that a test plays, and the
+hidden lines of a form before or of a value that does not read.
 """
 
 import json
@@ -33,7 +39,17 @@ from test_built_on import (
 )
 from test_conventions_workflow import result as verdict_file
 from test_conventions_workflow import run_step, verdict_env
-from test_edit import BEFORE, BODY, RANGE, event, record, recorded
+from test_edit import (
+    BEFORE,
+    BODY,
+    RANGE,
+    event,
+    judged_by,
+    record,
+    recorded,
+    review_of,
+    state,
+)
 from test_range_review import FakeClient, message, submitted
 
 
@@ -101,16 +117,18 @@ def own_body(
     head: str,
     findings: list[dict],
     *,
-    answered: str | None = None,
+    answered: str | dict | None = None,
     run: str | None = None,
     replaced: fr.EarlierRun | None = None,
     judged_: dict | None = None,
 ) -> str:
     """The comment of a review of the release pull request at ``head``, which ``replaced``'s
-    comment it replaces, written by the run ``run``."""
+    comment it replaces, written by the run ``run``. ``answered`` is the run on the range that it
+    answered: its commit alone, as a comment before step 5 of .github 0.7.1 names it, or the whole
+    record (`answer`)."""
     range_: dict = {"release": True, "since": "a" * 40, "tag": "v0.1.0"}
     if answered is not None:
-        range_["answered"] = answered
+        range_.update(answered if isinstance(answered, dict) else {"answered": answered})
     blocked = any(finding.get("blocking") for finding in findings)
     result = {
         "verdict": "not ready" if blocked else "ready",
@@ -227,6 +245,14 @@ def test_a_verdict_taken_at_once_writes_no_line_of_a_refusal(
 # --- a finding carried in its own words is stated once (.github#145) -------------------------
 
 
+def answer(ws: Path, shas: dict[str, str], gh, verdict: str, findings: list[dict]) -> dict:
+    """What a run of the release pull request at its head records of the run on the range at `m3`
+    that gave ``findings``, read from the material of such a run without a comment of its own."""
+    gh(answers(judged(shas["m3"], 13, verdict, findings), view=pull_request([])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    return {key: meta_of(ws)[key] for key in ("answered", "answered_findings")}
+
+
 def test_a_finding_of_the_run_built_on_gets_its_state_again_after_a_rebase(
     tmp_path: Path, gh, actions: dict[str, Path]
 ) -> None:
@@ -239,7 +265,8 @@ def test_a_finding_of_the_run_built_on_gets_its_state_again_after_a_rebase(
     rewritten = commit(ws, {"CHANGELOG.md": "## [0.2.0]\n\n- Before the rebase.\n"}, "release")
     git(ws, "checkout", "-q", "--detach", shas["head"])
     reworded = {**TWO, "text": "The second step still departs, in the words of the own run."}
-    own = own_body(rewritten, [reworded], answered=shas["m3"])
+    named = answer(ws, shas, gh, "not ready", [TWO, BLOCKS])
+    own = own_body(rewritten, [reworded], answered=named)
     gh(
         answers(
             judged(shas["m3"], 13, "not ready", [TWO, BLOCKS]),
@@ -249,7 +276,8 @@ def test_a_finding_of_the_run_built_on_gets_its_state_again_after_a_rebase(
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     meta = meta_of(ws)
     assert (meta["built"]["commit"], meta["built"]["by"]) == (shas["m3"], "range")
-    assert meta["answered"] == shas["m3"]
+    assert {key: meta[key] for key in named} == named
+    assert named["answered"] == shas["m3"]
     earlier = earlier_of(ws)
     texts = [finding["text"] for finding in earlier["findings"]]
     assert texts == [TWO["text"], BLOCKS["text"], reworded["text"]]
@@ -268,7 +296,8 @@ def test_a_finding_that_the_own_run_carried_in_its_own_words_is_stated_once(
     in the job summary."""
     ws, shas = make_release(tmp_path)
     reworded = {**TWO, "text": "The second step still departs, in the words of the own run."}
-    own = own_body(shas["head"], [reworded], answered=shas["m3"])
+    named = answer(ws, shas, gh, "not ready", [TWO, NOTE])
+    own = own_body(shas["head"], [reworded], answered=named)
     gh(
         answers(
             judged(shas["m3"], 13, "not ready", [TWO, NOTE]), view=pull_request([pr_comment(own)])
@@ -277,7 +306,8 @@ def test_a_finding_that_the_own_run_carried_in_its_own_words_is_stated_once(
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     meta = meta_of(ws)
     assert (meta["built"]["commit"], meta["built"]["by"]) == (shas["m3"], "range")
-    assert meta["answered"] == shas["m3"]
+    assert {key: meta[key] for key in named} == named
+    assert named["answered"] == shas["m3"]
     earlier = earlier_of(ws)
     assert earlier["head"] == shas["head"]
     assert [finding["text"] for finding in earlier["findings"]] == [reworded["text"]]
@@ -289,53 +319,285 @@ def test_a_finding_that_the_own_run_carried_in_its_own_words_is_stated_once(
     )
 
 
-def test_the_commit_answered_passes_from_run_to_run(tmp_path: Path, gh, actions) -> None:
+# The record of a run answered whose digest stands for any: the script compares it and reads
+# nothing out of it.
+NAMED = {"answered": H2, "answered_findings": "f" * 64}
+OWN_WORDS = {**NOTE, "text": "The range is noted, in the words of the own run."}
+OTHER_RUN = (
+    "conventions: this pull request's run before built on the same commit, and its comment does "
+    "not record the findings that the run on that commit gives now, so the findings of both runs "
+    "are handed over (.github#206)"
+)
+GIVES_NONE = (
+    "conventions: this pull request's run before built on the same commit, and its comment does "
+    "not record the findings of the run on that commit, which gives none now, so the own run's "
+    "findings alone are handed over (.github#206)"
+)
+
+
+@pytest.fixture
+def play(tmp_path: Path, gh, monkeypatch: pytest.MonkeyPatch):
+    """Play a run of the release pull request at its head: the material, the review by a judge
+    that gives `OWN_WORDS`, which carries `NOTE`, and finds any other finding fixed, and the
+    comment, which replaces ``before``. Returns the texts handed over and the comment."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-for-tests")
+
+    def run(ws: Path, shas: dict, of_range: dict, before: str | None) -> tuple[list[str], str]:
+        gh(answers(of_range, view=pull_request([] if before is None else [pr_comment(before)])))
+        assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+        assert meta_of(ws)["built"]["commit"] == shas["m3"]
+        texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
+        states = [
+            state(number, "open", 1)
+            if text in (NOTE["text"], OWN_WORDS["text"])
+            else state(number, "fixed")
+            for number, text in enumerate(texts, 1)
+        ]
+        client = FakeClient([message([judged_by(OWN_WORDS, earlier=states)])])
+        monkeypatch.setattr(fr, "make_client", lambda *key: client)
+        code, verdict = review_of(ws, tmp_path)
+        assert (code, verdict["verdict"]) == (0, "ready"), verdict
+        replaced = None if before is None else fr.run_state(before)
+        return texts, fr.verdict_comment(verdict, REPO, shas["head"], replaced=replaced)[0]
+
+    return run
+
+
+def test_a_second_attempt_on_the_commit_built_on_is_told_from_the_first(
+    tmp_path: Path, play, actions: dict[str, Path]
+) -> None:
+    """The case of .github#206, each run played to its comment. The run on the range at `m3` was
+    ready with a note, and the pull request's own run built on it and carried the note in its own
+    words, so a run again on that head gets the own run alone. A second attempt at `m3` then blocks
+    on a finding that the own run never held: a run again gets both runs' findings, and once it
+    gave them their states, the run after it gets the own run alone again."""
+    ws, shas = make_release(tmp_path)
+    first = judged(shas["m3"], 13, "ready", [NOTE])
+    second = judged(shas["m3"], 13, "not ready", [TWO], run=6)
+    texts, own = play(ws, shas, first, None)
+    assert texts == [NOTE["text"]]
+    texts, own = play(ws, shas, first, own)
+    assert texts == [OWN_WORDS["text"]]
+    assert OTHER_RUN not in actions["summary"].read_text().splitlines()
+    texts, own = play(ws, shas, second, own)
+    assert texts == [TWO["text"], OWN_WORDS["text"]]
+    assert actions["summary"].read_text().splitlines().count(OTHER_RUN) == 1
+    texts, own = play(ws, shas, second, own)
+    assert texts == [OWN_WORDS["text"]]
+    assert actions["summary"].read_text().splitlines().count(OTHER_RUN) == 1
+
+
+QUOTING = {**TWO, "quote": RULE}
+# The findings of the run answered and of the run on that commit now, and whether the script takes
+# them for one run's.
+SECOND_RUNS = {
+    "the same in another order": ([TWO, NOTE], [NOTE, TWO], True),
+    "one finding fewer": ([TWO, NOTE], [TWO], False),
+    "one finding more": ([TWO], [TWO, NOTE], False),
+    "another line": ([TWO], [{**TWO, "line": 2}], False),
+    "another quote": ([TWO], [QUOTING], False),
+    "findings where the first gave none": ([], [TWO], False),
+    "none where the first gave findings": ([TWO], [], False),
+}
+
+
+@pytest.mark.parametrize("case", list(SECOND_RUNS))
+def test_a_run_answered_is_the_run_built_on_where_every_finding_agrees(
+    tmp_path: Path, gh, actions: dict[str, Path], case: str
+) -> None:
+    """Every field of each finding counts, its quote included, and their order does not. The job
+    summary names the other run, and says so where that run gives no finding to hand over."""
+    before, now, same = SECOND_RUNS[case]
+    ws, shas = make_release(tmp_path)
+    named = answer(ws, shas, gh, "not ready", before)
+    own = own_body(shas["head"], [OWN_WORDS], answered=named)
+    gh(answers(judged(shas["m3"], 13, "not ready", now), view=pull_request([pr_comment(own)])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
+    alone = [OWN_WORDS["text"]]
+    assert texts == (alone if same else [finding["text"] for finding in now] + alone)
+    summary = actions["summary"].read_text().splitlines()
+    assert (OTHER_RUN in summary) is (not same and now != [])
+    assert (GIVES_NONE in summary) is (not same and now == [])
+    assert (meta_of(ws)["answered_findings"] == named["answered_findings"]) is same
+
+
+# A digest that does not read, the hidden line's of a comment before step 5 of .github 0.7.1 first.
+UNREADABLE = {
+    "none": None,
+    "a number": 7,
+    "a boolean": True,
+    "a list": ["f" * 64],
+    "an object": {"findings": "f" * 64},
+    "an empty text": "",
+    "too short": "f" * 63,
+    "no digest": "g" * 64,
+    "a line after it": "f" * 64 + "\n",
+}
+
+
+def without_digest(own: str, value: object) -> str:
+    """The comment ``own``, written before the step, whose hidden line names the digest ``value``;
+    None names none."""
+    if value is None:
+        return own
+    return own.replace(own.splitlines()[-1], hidden({**run_of(own), "answered_findings": value}))
+
+
+NO_DIGEST = pytest.mark.parametrize(
+    "value", [None, 7, "g" * 64], ids=["none", "a number", "no digest"]
+)
+
+
+@NO_DIGEST
+def test_a_comment_that_records_no_digest_hands_over_both_runs(
+    tmp_path: Path, gh, actions: dict[str, Path], value: object
+) -> None:
+    """A comment posted before the step names the commit answered alone, so which run on it was
+    answered is not known: both runs are handed over, and no finding of a second run is lost. The
+    run after it records the digest."""
+    ws, shas = make_release(tmp_path)
+    own = without_digest(own_body(shas["head"], [OWN_WORDS], answered=shas["m3"]), value)
+    gh(answers(judged(shas["m3"], 13, "not ready", [TWO]), view=pull_request([pr_comment(own)])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
+    assert texts == [TWO["text"], OWN_WORDS["text"]]
+    assert OTHER_RUN in actions["summary"].read_text().splitlines()
+    assert fr.DIGEST.fullmatch(meta_of(ws)["answered_findings"])
+
+
+@NO_DIGEST
+def test_a_comment_that_records_no_digest_is_named_where_the_run_built_on_gives_none(
+    tmp_path: Path, gh, actions: dict[str, Path], value: object
+) -> None:
+    """The run on that commit gives no finding, so the own run's are all there is to hand over. The
+    job summary still names the missing record, and speaks of no findings of both runs (fix round 1
+    of #254)."""
+    ws, shas = make_release(tmp_path)
+    own = without_digest(own_body(shas["head"], [OWN_WORDS], answered=shas["m3"]), value)
+    gh(answers(judged(shas["m3"], 13, "ready", []), view=pull_request([pr_comment(own)])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    assert meta_of(ws)["built"]["commit"] == shas["m3"]
+    texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
+    assert texts == [OWN_WORDS["text"]]
+    named = [
+        line
+        for line in actions["summary"].read_text().splitlines()
+        if "built on the same commit" in line
+    ]
+    assert named == [GIVES_NONE]
+
+
+@pytest.mark.parametrize("kind", list(UNREADABLE))
+def test_a_digest_that_does_not_read_is_none(tmp_path: Path, kind: str) -> None:
+    """The hidden line, the verdict file of an earlier dry run and the comment's own verdict file
+    each keep the commit answered and drop a digest that does not read."""
+    named = {**NAMED, "answered_findings": UNREADABLE[kind]}
+    line = hidden({"head": H1, "findings": [], **named})
+    before = fr.run_state(f"{MARKER}\n**Approved.** No findings at {URL}{H1}.\n\n{line}\n")
+    assert (before.answered, before.answered_findings) == (H2, None)
+    played = fr.run_from_verdict(dry_run(tmp_path, named), REPO, 7)
+    assert (played.answered, played.answered_findings) == (H2, None)
+    run = run_of(own_body(H1, [], answered=named))
+    assert run["answered"] == H2
+    assert "answered_findings" not in run
+
+
+def test_a_digest_without_its_commit_names_no_run() -> None:
+    for commit_ in (None, 7, "main"):
+        named = {**NAMED, "answered": commit_}
+        line = hidden({"head": H1, "findings": [], **named})
+        before = fr.run_state(f"{MARKER}\n**Approved.** No findings at {URL}{H1}.\n\n{line}\n")
+        assert (before.answered, before.answered_findings) == (None, None)
+        run = run_of(own_body(H1, [], answered=named))
+        assert not {"answered", "answered_findings"} & set(run)
+
+
+@pytest.mark.parametrize("kind", ["a number", "a list", "no digest"])
+def test_a_digest_of_the_material_that_does_not_read_leaves_no_record(
+    tmp_path: Path, play, actions, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The review reads `meta.json` with the same guard, and still gives its verdict."""
+    ws, shas = make_release(tmp_path)
+    play(ws, shas, judged(shas["m3"], 13, "ready", [NOTE]), None)
+    meta_file = ws / ".review" / "meta.json"
+    meta = json.loads(meta_file.read_text())
+    assert fr.DIGEST.fullmatch(meta["answered_findings"])
+    meta_file.write_text(json.dumps({**meta, "answered_findings": UNREADABLE[kind]}))
+    client = FakeClient([message([judged_by(OWN_WORDS, earlier=[state(1, "open", 1)])])])
+    monkeypatch.setattr(fr, "make_client", lambda *key: client)
+    code, verdict = review_of(ws, tmp_path)
+    assert code == 0
+    assert verdict["range"]["answered"] == shas["m3"]
+    assert "answered_findings" not in verdict["range"]
+
+
+def test_the_run_answered_passes_from_run_to_run(tmp_path: Path, gh, actions) -> None:
     """A run built on its own run before answers what that run answered."""
     ws, shas = make_release(tmp_path, rounds=2)
-    own = own_body(shas["rel1"], [BLOCKS], answered=shas["m2"])
+    named = {**NAMED, "answered": shas["m2"]}
+    own = own_body(shas["rel1"], [BLOCKS], answered=named)
     gh(answers(view=pull_request([pr_comment(own)])))
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     meta = meta_of(ws)
     assert meta["built"]["by"] == "pull request"
-    assert meta["answered"] == shas["m2"]
+    assert {key: meta[key] for key in named} == named
 
 
-def test_a_description_run_keeps_the_commit_answered(tmp_path: Path, gh, actions, edited) -> None:
+def test_a_description_run_keeps_the_run_answered(
+    tmp_path: Path, gh, actions, edited, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In its material and in the verdict file that its comment is written from."""
     ws, shas = make_release(tmp_path)
-    own = own_body(shas["head"], [RANGE], answered=shas["m3"])
+    named = {**NAMED, "answered": shas["m3"]}
+    own = own_body(shas["head"], [RANGE], answered=named)
     gh(answers(view=pull_request([recorded(own, record(shas["m3"], body=BEFORE))])))
     edited(BODY)
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     meta = meta_of(ws)
     assert meta["edit"]["case"] == "description"
-    assert meta["answered"] == shas["m3"]
+    assert {key: meta[key] for key in named} == named
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-for-tests")
+    client = FakeClient([message([judged_by(earlier=[state(1, "kept")])])])
+    monkeypatch.setattr(fr, "make_client", lambda *key: client)
+    _code, verdict = review_of(ws, tmp_path)
+    assert {key: verdict["range"][key] for key in named} == named
 
 
-def test_the_hidden_line_records_the_commit_answered_on_a_pull_request_alone() -> None:
-    assert run_of(own_body(H1, [], answered=H2))["answered"] == H2
-    assert fr.run_state(own_body(H1, [], answered=H2)).answered == H2
+def test_the_hidden_line_records_the_run_answered_on_a_pull_request_alone() -> None:
+    body = own_body(H1, [], answered=NAMED)
+    assert {key: run_of(body)[key] for key in NAMED} == NAMED
+    before = fr.run_state(body)
+    assert (before.answered, before.answered_findings) == (H2, "f" * 64)
     of_range = {
         "verdict": "ready",
         "findings": [],
         "range": {"kind": "range", "commit": H1, "since": "a" * 40, "tag": "v0.1.0"},
         "documents": LABELS,
     }
-    of_range["range"]["answered"] = H2
-    assert "answered" not in run_of(fr.verdict_comment(of_range, REPO, H1)[0])
+    of_range["range"].update(NAMED)
+    run = run_of(fr.verdict_comment(of_range, REPO, H1)[0])
+    assert not {"answered", "answered_findings"} & set(run)
 
 
-def test_a_dry_runs_earlier_verdict_file_gives_the_commit_answered(tmp_path: Path) -> None:
+def dry_run(tmp_path: Path, named: dict) -> Path:
+    """The verdict file of a dry run at `H1` that answered the run ``named``."""
     out = tmp_path / "verdict.json"
     data = {
         "verdict": "ready",
         "findings": [],
-        "range": {"release": True, "since": H2, "tag": "v0.1.0", "answered": H2},
+        "range": {"release": True, "since": H2, "tag": "v0.1.0", **named},
         "repo": REPO,
         "pr": 7,
         "head": H1,
     }
     out.write_text(json.dumps(data))
-    assert fr.run_from_verdict(out, REPO, 7).answered == H2
+    return out
+
+
+def test_a_dry_runs_earlier_verdict_file_gives_the_run_answered(tmp_path: Path) -> None:
+    before = fr.run_from_verdict(dry_run(tmp_path, NAMED), REPO, 7)
+    assert (before.answered, before.answered_findings) == (H2, "f" * 64)
 
 
 # --- the comment keeps each run (.github#132) -------------------------------------------------
@@ -554,7 +816,8 @@ def test_a_comment_of_a_form_before_reads_as_before_and_is_kept(form: str) -> No
     assert (before.head, before.findings, before.ready) == (H1, run["findings"], False)
     assert before.judged == (fr.judged_of(judged_) if form == "step 6" else None)
     assert before.from_first is (form == "step 6")
-    assert (before.run, before.history, before.dropped, before.answered) == (None, [], 0, None)
+    assert (before.run, before.history, before.dropped) == (None, [], 0)
+    assert (before.answered, before.answered_findings) == (None, None)
     later = own_body(H2, [], run=link(2), replaced=before)
     assert (
         f"1. A run judged {URL}{H1}: not ready, 1 finding, 1 blocking; it named no run of its own."
@@ -656,6 +919,8 @@ def test_the_readme_says_why_a_verdict_was_refused_and_which_runs_the_comment_ke
         "the form, the states of the run before, the description alone or the quote",
         "no text of a finding, a quote or a document",
         "(`answered`)",
+        "(`answered_findings`)",
+        "(https://github.com/xippios/.github/issues/206)",
         "the pull request's own run before is handed over alone",
         "its head is that run's head or descends from it",
         "both runs are handed over",

@@ -6,7 +6,9 @@ GitHub closes the issues that a merged pull request closes seconds after the mer
 the pull request closes counts as closed though the answer still shows it open. The milestone's
 open issues are read from the milestone page by page, never by a search, whose index can lag just
 after a merge; an issue without a type is a step by the step form of its title, so a package never
-looks complete because the types could not be read; and an error of a call fails closed.
+looks complete because the types could not be read; and an error of a call fails closed. One read
+is the exception: the read of the tags for `alone` alone, after the decision, whose error lets the
+decided run go (step 5 of .github 0.7.1, .github#202).
 GitHub can name the pull request of a merge commit seconds after the push, so on a push whose
 answer names no merged pull request the gate asks again after each of a few waits, as long as a
 wait and a call fit in its time, before it says that no merge made the commit (step 1 of
@@ -961,7 +963,7 @@ def unwritable(tmp_path: Path) -> dict[str, str]:
     ids=["judged", "a step left", "no milestone", "an error", "a dispatch"],
 )
 def test_a_summary_that_cannot_be_written_never_leaves_run_true(tmp_path: Path, case: dict) -> None:
-    """An error after the decision fails the job and never leaves `run` as `true`: the sentence
+    """An error in writing the sentence fails the job and never leaves `run` as `true`: the sentence
     goes first, then `pr`, and `run` last."""
     gate = run_gate(tmp_path, more=unwritable(tmp_path), **case)
     assert gate.code == 1, gate.out
@@ -1167,13 +1169,69 @@ def test_a_run_not_judged_reads_no_tag_for_its_group(tmp_path: Path) -> None:
     assert gate.kinds() == ["pulls"]
 
 
+# --- a failed read for `alone` (step 5 of .github 0.7.1, .github#202) ---------------------------
+
+LAST_STEP = (
+    "range gate: the range is judged, since #7 closes the last open step #12 of the milestone "
+    "`sdk-usda-psd 0.5.0`"
+)
+DISPATCHED = (
+    "range gate: the range is judged, since a dispatch always judges it; #7 merged the commit "
+    f"{SHA[:7]}"
+)
+TAGS = "the tags of the repository"
+COMPARISON = "the comparison of the tag v0.4.0 with the commit"
+
+
+def went_alone(gate: Gate, decided: str, call: str, kind: str) -> None:
+    """The decided run goes though the read of ``call`` for `alone` failed: `alone` is `true`, and
+    the gate's one sentence says what it decided and names the call and the class of the error,
+    never the message of the upstream."""
+    judged(gate, alone="true")
+    assert one_sentence(gate) == (
+        f"{decided}; no newer run of another commit cancels it, since reading {call} failed: "
+        f"{kind}."
+    )
+    for message in ("not accessible", "something went wrong", "not json"):
+        assert message not in gate.out
+
+
 @pytest.mark.parametrize("error", list(FAILURES))
-def test_an_error_reading_the_tags_of_a_judged_range_fails_closed(
+def test_a_packages_last_merge_runs_alone_where_the_tags_cannot_be_read(
     tmp_path: Path, error: str
 ) -> None:
+    """The gate decided the run before this read, which sets the job's group and nothing else: a
+    gate that failed here left a package's last merge from a tag without its run."""
     gate = run_gate(tmp_path, tags=[FAILURES[error]])
-    failed(gate, "the tags of the repository", error)
-    assert gate.outputs.get("alone") == "false"
+    went_alone(gate, LAST_STEP, TAGS, error)
+    assert gate.kinds() == ["pulls", "issues", "closing", "tags"]
+
+
+@pytest.mark.parametrize("error", list(FAILURES))
+def test_a_packages_last_merge_runs_alone_where_a_tag_cannot_be_compared(
+    tmp_path: Path, error: str
+) -> None:
+    gate = run_gate(tmp_path, compare=[FAILURES[error]])
+    went_alone(gate, LAST_STEP, COMPARISON, error)
+
+
+@pytest.mark.parametrize("error", list(FAILURES))
+def test_a_dispatch_runs_alone_where_the_tags_cannot_be_read(tmp_path: Path, error: str) -> None:
+    gate = run_gate(tmp_path, event="workflow_dispatch", tags=[FAILURES[error]])
+    went_alone(gate, DISPATCHED, TAGS, error)
+
+
+def test_tags_of_another_shape_let_the_decided_run_go_alone(tmp_path: Path) -> None:
+    gate = run_gate(tmp_path, tags=[ok({"name": "v0.4.0"})])
+    went_alone(gate, LAST_STEP, TAGS, "an answer of another shape")
+
+
+def test_a_read_for_alone_past_the_gates_time_lets_the_decided_run_go(tmp_path: Path) -> None:
+    """The gate still ends within its time, with the run that it decided before the read."""
+    started = time.monotonic()
+    gate = run_gate(tmp_path, tags=[{**ok([]), "sleep": 9}], more={TOTAL_LIMIT: "3"})
+    assert time.monotonic() - started < 8
+    went_alone(gate, LAST_STEP, TAGS, "the gate's time ran out after 3 seconds")
 
 
 # --- a tag on another history (fix round 1 of #200) ---------------------------------------------
