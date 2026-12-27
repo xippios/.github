@@ -12,8 +12,9 @@ where the gate did not let it run or failed, and a check that passed always stan
 that was judged. It narrows its permissions to what it uses, times out as the review of a pull
 request does and cancels the older run of its repository and ref. It fails on a missing key
 before the caller's commit is checked out, checks the commit out with its full history and the
-script again, and calls the script once for each of prepare, review and verdict, the values in
-`env:` blocks. The file carries no comment but the version after a pinned action (.github#111).
+script again, mints a read token where the caller's app gives it (`test_minted_token.py`), and
+calls the script once for each of prepare, review and verdict, the values in `env:` blocks. The
+file carries no comment but the version after a pinned action (.github#111).
 
 The tests evaluate the job's needs and condition as the file holds them with `expressions.py`
 and GitHub's rule for a job that needs another, and run its steps' own `run:` texts in the
@@ -42,7 +43,12 @@ PATH = WORKFLOWS / "conventions-range.yml"
 TEXT = PATH.read_text()
 REVIEW_TEXT = (WORKFLOWS / "conventions.yml").read_text()
 README = (ROOT / "README.md").read_text()
-SECRETS = ("ANTHROPIC_API_KEY", "DOCUMENTS_READ_TOKEN")
+SECRETS = (
+    "ANTHROPIC_API_KEY",
+    "DOCUMENTS_READ_TOKEN",
+    "DOCUMENTS_READ_APP_CLIENT_ID",
+    "DOCUMENTS_READ_APP_PRIVATE_KEY",
+)
 # The version after an action pinned to a commit, the one comment a workflow file keeps.
 VERSION = re.compile(r"(uses: [A-Za-z0-9_./-]+@[0-9a-f]{40}) # v?[0-9]+(?:\.[0-9]+)*$", re.M)
 CONDITION = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
@@ -69,6 +75,7 @@ STEPS = [
     "Check out the commit with full history",
     "Check out the review script from xippios/.github",
     "Install uv",
+    "Mint the read token from the caller's app",
     "Prepare the range material",
     "Review",
     "Verdict",
@@ -90,12 +97,12 @@ def test_the_workflow_is_titled_conventions_range() -> None:
     assert workflow()["name"] == "Conventions range"
 
 
-def test_it_is_callable_alone_with_the_two_secrets_of_the_review_both_optional() -> None:
+def test_it_is_callable_alone_with_the_secrets_of_the_review_all_optional() -> None:
     on = workflow()["on"]
     assert list(on) == ["workflow_call"]
     assert on["workflow_call"] == {"secrets": {name: {"required": "false"} for name in SECRETS}}
-    # The same two as the review of a pull request, so a trigger file that passes the read token
-    # passes it to each job by the same name.
+    # The same as the review of a pull request takes, so a trigger file that passes the read token,
+    # or the two of an app that a read token is minted from, passes them to each job by one name.
     central = REVIEW_TEXT.split("  workflow_call:\n    secrets:\n", 1)[1].split("\npermissions:")[0]
     for name in SECRETS:
         assert f"      {name}:\n        required: false\n" in central
@@ -380,7 +387,7 @@ def test_the_key_is_checked_before_the_commit_is_checked_out() -> None:
     assert "          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}\n" in REVIEW_TEXT
     assert run_of(key) == CALL.replace("range-gate", "range-key") + "\n"
     for name, block in range_steps():
-        assert "\n        if: " not in block or name in ("Review", "Verdict"), name
+        assert "\n        if: " not in block or name in (STEPS[5], "Review", "Verdict"), name
 
 
 def test_the_commit_is_checked_out_with_its_full_history_and_no_credential() -> None:
