@@ -302,9 +302,12 @@ export default defineConfig(shared, {
     `pyproject.toml` and its tags, so a private repository's document is read and its pin
     resolves as a public one's does. Any other failure fails the check as above, and the read
     token never stands in for it. Without the secret, or with it empty, the check reads with
-    the workflow's token alone. The token is in the environment of the step that prepares the
-    review material alone, as the empty string where the caller is public, and the script hands
-    it to `gh` as the `GH_TOKEN` of that one read,
+    the workflow's token alone. Where GitHub then does not find a listed document and the
+    calling repository is private by `github.event.repository.private`, the line that ends the
+    review names the missing secret beside the link that it could not read
+    (https://github.com/xippios/.github/issues/209). The token is in the environment of the
+    step that prepares the review material alone, as the empty string where the caller is
+    public, and the script hands it to `gh` as the `GH_TOKEN` of that one read,
     so no other process gets it, the review's included, and neither the job summary,
     `documents.json` nor the log carries it. Of what the check reads with the token, a pull
     request chooses nothing but a release tag, by the requirement of its head: the list of
@@ -1127,7 +1130,10 @@ which the review needs only in a private repository whose README lists a private
 document (the read token under `conventions.yml` above). A trigger file fills
 `DOCUMENTS_READ_TOKEN` from the secret that its workspace keeps for reading its private
 repositories, as the web workspace does from `WEB_READ_TOKEN`, and a repository that reads no
-private document leaves the line out, which reads as none. A caller grants the permissions the
+private document leaves the line out, which reads as none. Where a private repository's README
+links a document that GitHub does not find and no token reached the check, the review judges
+nothing, and the line that ends it names `DOCUMENTS_READ_TOKEN` beside the document's link
+(https://github.com/xippios/.github/issues/209). A caller grants the permissions the
 workflow it calls asks for; a caller that grants less fails at the start.
 
 ### The trigger files

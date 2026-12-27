@@ -305,6 +305,14 @@ def test_the_readme_says_that_a_trigger_file_fills_the_read_token_from_its_own_s
     assert "secrets.DOCUMENTS_READ_TOKEN" not in README
 
 
+def test_the_wiring_says_that_the_reviews_line_names_a_read_token_that_is_missing() -> None:
+    """The sentence that cites the row names the secret as the line does (.github#209)."""
+    cited = "(https://github.com/xippios/.github/issues/209)"
+    assert WIRING.count(cited) == 1
+    said = " ".join(WIRING.split(cited, 1)[0].split()).rsplit(". ", 1)[1]
+    assert "`DOCUMENTS_READ_TOKEN`" in said
+
+
 @pytest.mark.parametrize(
     ("name", "before"),
     [
