@@ -328,6 +328,11 @@ OTHER_RUN = (
     "not record the findings that the run on that commit gives now, so the findings of both runs "
     "are handed over (.github#206)"
 )
+GIVES_NONE = (
+    "conventions: this pull request's run before built on the same commit, and its comment does "
+    "not record the findings of the run on that commit, which gives none now, so the own run's "
+    "findings alone are handed over (.github#206)"
+)
 
 
 @pytest.fixture
@@ -401,7 +406,7 @@ def test_a_run_answered_is_the_run_built_on_where_every_finding_agrees(
     tmp_path: Path, gh, actions: dict[str, Path], case: str
 ) -> None:
     """Every field of each finding counts, its quote included, and their order does not. The job
-    summary names the other run where it has findings to hand over."""
+    summary names the other run, and says so where that run gives no finding to hand over."""
     before, now, same = SECOND_RUNS[case]
     ws, shas = make_release(tmp_path)
     named = answer(ws, shas, gh, "not ready", before)
@@ -413,6 +418,7 @@ def test_a_run_answered_is_the_run_built_on_where_every_finding_agrees(
     assert texts == (alone if same else [finding["text"] for finding in now] + alone)
     summary = actions["summary"].read_text().splitlines()
     assert (OTHER_RUN in summary) is (not same and now != [])
+    assert (GIVES_NONE in summary) is (not same and now == [])
     assert (meta_of(ws)["answered_findings"] == named["answered_findings"]) is same
 
 
@@ -430,7 +436,20 @@ UNREADABLE = {
 }
 
 
-@pytest.mark.parametrize("value", [None, 7, "g" * 64], ids=["none", "a number", "no digest"])
+def without_digest(own: str, value: object) -> str:
+    """The comment ``own``, written before the step, whose hidden line names the digest ``value``;
+    None names none."""
+    if value is None:
+        return own
+    return own.replace(own.splitlines()[-1], hidden({**run_of(own), "answered_findings": value}))
+
+
+NO_DIGEST = pytest.mark.parametrize(
+    "value", [None, 7, "g" * 64], ids=["none", "a number", "no digest"]
+)
+
+
+@NO_DIGEST
 def test_a_comment_that_records_no_digest_hands_over_both_runs(
     tmp_path: Path, gh, actions: dict[str, Path], value: object
 ) -> None:
@@ -438,16 +457,35 @@ def test_a_comment_that_records_no_digest_hands_over_both_runs(
     answered is not known: both runs are handed over, and no finding of a second run is lost. The
     run after it records the digest."""
     ws, shas = make_release(tmp_path)
-    own = own_body(shas["head"], [OWN_WORDS], answered=shas["m3"])
-    line = own.splitlines()[-1]
-    if value is not None:
-        own = own.replace(line, hidden({**run_of(own), "answered_findings": value}))
+    own = without_digest(own_body(shas["head"], [OWN_WORDS], answered=shas["m3"]), value)
     gh(answers(judged(shas["m3"], 13, "not ready", [TWO]), view=pull_request([pr_comment(own)])))
     assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
     texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
     assert texts == [TWO["text"], OWN_WORDS["text"]]
     assert OTHER_RUN in actions["summary"].read_text().splitlines()
     assert fr.DIGEST.fullmatch(meta_of(ws)["answered_findings"])
+
+
+@NO_DIGEST
+def test_a_comment_that_records_no_digest_is_named_where_the_run_built_on_gives_none(
+    tmp_path: Path, gh, actions: dict[str, Path], value: object
+) -> None:
+    """The run on that commit gives no finding, so the own run's are all there is to hand over. The
+    job summary still names the missing record, and speaks of no findings of both runs (fix round 1
+    of #254)."""
+    ws, shas = make_release(tmp_path)
+    own = without_digest(own_body(shas["head"], [OWN_WORDS], answered=shas["m3"]), value)
+    gh(answers(judged(shas["m3"], 13, "ready", []), view=pull_request([pr_comment(own)])))
+    assert prepare(ws, shas["m3"], shas["head"], "--release") == 0
+    assert meta_of(ws)["built"]["commit"] == shas["m3"]
+    texts = [finding["text"] for finding in earlier_of(ws)["findings"]]
+    assert texts == [OWN_WORDS["text"]]
+    named = [
+        line
+        for line in actions["summary"].read_text().splitlines()
+        if "built on the same commit" in line
+    ]
+    assert named == [GIVES_NONE]
 
 
 @pytest.mark.parametrize("kind", list(UNREADABLE))
