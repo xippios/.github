@@ -251,18 +251,32 @@ def test_a_value_whose_start_a_pattern_knows_is_replaced_whole(
 
 
 def test_the_readme_names_each_mark_with_which_a_value_can_stay(tmp_path: Path) -> None:
-    """The step's token holds a value for each mark, letter and digit of ASCII, one for a letter
-    outside it and one for two spaces, and a finding names them all in its text and its document. A
-    value stays in part where the comment or its hidden last line writes it in another form: the
-    README gives the marks of ASCII as code spans, and no other value stays."""
-    marks = [*map(chr, range(33, 127)), "\u00e9", "  "]
-    values = {f"opaque{number}-{mark}-end": mark for number, mark in enumerate(marks, 100)}
+    """The step's token holds a value for each character of ASCII from 1 on, since no variable holds
+    a 0, one for a letter outside ASCII and one for two spaces, and a finding names them all in its
+    text and its document. A value stays where the comment or its hidden last line writes it in
+    another form: the README gives the marks as code spans and the other characters by the words
+    below, and no other value stays.
+
+    Nine control characters are white space. A tab and the character 31 stand within a line, so
+    their values stay. The other seven end a line and part a value in two, as the lines of a secret
+    are read, and both parts are replaced."""
+    marks = [*map(chr, range(1, 128)), "\u00e9", "  "]
+    values = {
+        f"opaque{number}-{mark}-{number}ending": mark for number, mark in enumerate(marks, 100)
+    }
     said = " and ".join(values)
     texts = verdict_texts(tmp_path, said, document=said, GH_TOKEN="\n".join(values))
     written = "\n".join(texts.values())
-    stay = {mark for value, mark in values.items() if value[:9] in written}
-    spans = re.findall(r"`` (`) ``|(?<!`)`([^`\s])`(?!`)", REDACTION)
-    assert stay == {"\u00e9", "  ", *map("".join, spans)}
+    stay = {mark for value, mark in values.items() if value[:9] in written or value[-9:] in written}
+    controls = {mark for mark in map(chr, (*range(1, 32), 127)) if not mark.isspace()}
+    words = {
+        "white space": {"  ", "\t", "\x1f"},
+        "a control character": controls,
+        "a character outside ASCII": {"\u00e9"},
+    }
+    item = " ".join(REDACTION.split())
+    named = set(map("".join, re.findall(r"`` (`) ``|(?<!`)`([^`\s])`(?!`)", item)))
+    assert stay == named.union(*(some for word, some in words.items() if word in item))
 
 
 @each_variable
