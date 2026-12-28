@@ -161,8 +161,9 @@ of the caller's, the findings it writes and the comment it posts pass ``redact``
 every key of ``ANTHROPIC_API_KEY`` and every token that the step holds in ``GH_TOKEN`` and
 ``DOCUMENTS_READ_TOKEN`` is replaced by its value, whatever its form, and so is anything that looks
 like an Anthropic key or a GitHub token. A value of fewer than 8 characters stays, and one that
-holds white space, a character outside ASCII, a quotation mark, a backtick, a backslash or an angle
-bracket can stay, since these are written in another form before the value is looked for.
+holds white space, a control character, a character outside ASCII, a quotation mark, a backtick, a
+backslash or an angle bracket can stay, since these are written in another form before the value is
+looked for.
 
 Exit status: 0 ``ready``, 1 ``not ready``, 2 no verdict (the review could not run, or ended
 without one: no key, an API error, a refusal, a ``max_tokens`` stop, a stop the script does
