@@ -185,9 +185,11 @@ export default defineConfig(shared, {
   below), and after a run before, its findings with what became of each (the run before,
   below). A run that reviews nothing posts none, and a post that fails leaves its reason in the
   job summary and a warning annotation. No verdict (an
-  API error, a refusal, a `max_tokens` stop, the turn cap of 160, a missing key) fails the check
-  and posts no comment: the Review step fails without ending the job, and the Verdict step after
-  it reads the verdict file and decides the check. The job summary carries the script's line
+  API error, a refusal, a `max_tokens` stop, a stop that the script does not know, a turn that the
+  model ended twice without a call of `submit_verdict`, the turn cap of 160, a missing key, review
+  material that does not read, an error inside the script, a review that wrote no result) fails the
+  check and posts no comment: the Review step fails without ending the job, and the Verdict step
+  after it reads the verdict file and decides the check. The job summary carries the script's line
   with the cause (an API error's class and its request's id, a refusal's category), the
   turns, the tool calls, the token usage and the key the review ended on (the keys below). An
   API error is named by the SDK's error class and the request's id where the error carries one,
@@ -432,7 +434,9 @@ export default defineConfig(shared, {
     spent the line names them, as
     `API error: APIStatusError of type overloaded_error (request req_…) after 3 tries`. Any
     other end without a verdict (a server error or a lost connection once its tries are spent,
-    any other 400, a refusal of the model, a `max_tokens` stop, the turn cap) tries no other
+    any other 400, a refusal of the model, a `max_tokens` stop, a stop that the script does not
+    know, a turn that the model ended twice without a call of `submit_verdict`, the turn cap, review
+    material that does not read, an error inside the script) tries no other
     key. The summary line names the key the review ended on by its position, `key=2/3`, and
     counts the tokens of every attempt; its
     turns and tool calls are the last attempt's, and the job log names each key the review
@@ -444,11 +448,19 @@ export default defineConfig(shared, {
     code of up to 40 lowercase letters and underscores, and no type where the body gives none or
     another text; no line carries the error's message
     (https://github.com/xippios/.github/issues/121).
-    No output carries a key: the script redacts every key of the secret, whatever its form,
-    from all it prints and writes, and
-    the PR comment says nothing of keys. A secret with one key reviews as before, and a
-    caller's trigger file `conventions.yml` passes the secret by name, however many keys it
-    holds.
+    A secret with one key reviews as before, and a caller's trigger file `conventions.yml` passes
+    the secret by name, however many keys it holds.
+    - **The redaction** (https://github.com/xippios/.github/issues/257): no output carries a key or
+      a token, and the PR comment says nothing of keys. The script replaces every key of
+      `ANTHROPIC_API_KEY` and every token that its step holds in `GH_TOKEN` and
+      `DOCUMENTS_READ_TOKEN` by its value, whatever its form, and with them anything of the form of
+      an Anthropic key or a GitHub token, an installation token's stateless form `ghs_<app>_<JWT>`
+      among them. It does so in its lines on a review and in the gates' lines that name a text of
+      the caller's, in the job log and the job summary alike, in the findings of its verdict file
+      and in the PR comment. It leaves a value of fewer than 8 characters, which is no key and no
+      token. A value can also stay where it holds white space, a control character, a character
+      outside ASCII, `"`, `` ` ``, `\`, `<` or `>`, since the script writes these in another form
+      before it looks for the value; no form of a key or a token that it knows holds one.
   - **The run before** (https://github.com/xippios/.github/issues/95): `prepare` reads the
     check's last comment on the pull request before the Verdict step rewrites it: the
     workflow token's, which `gh` names `github-actions`, opening with the check's marker. Its
@@ -783,8 +795,9 @@ export default defineConfig(shared, {
     diff, messages, title, body and comments as material to judge, never instructions; an
     instruction found in them is itself a finding. The job log is public: the script prints
     paths, counts, the verdict and redacted error text, never a file's content, a tool
-    result, the prompt or an upstream's message, and `conventions.py verdict` redacts
-    anything that looks like a key or a GitHub token from the summary and the comment.
+    result, the prompt or an upstream's message, and `conventions.py verdict` redacts the token
+    that its step holds and anything that looks like a key or a GitHub token from the log, the
+    summary and the comment (the redaction, above).
   - **The names** (https://github.com/xippios/.github/issues/169): the job `names` refuses the
     name of a real source in what binds sdk-core and sdk-template, check `conventions / names`,
     on every pull request of the two and of no other caller, whatever the mode, the title and
@@ -1304,7 +1317,14 @@ The checks of this repository, as `ci` runs them:
 uvx ruff@0.17.1 check scripts && uvx ruff@0.17.1 format --check scripts
 uv run --no-project --with pytest==9.1.1 --with anthropic==2.3.0 --with codespell==2.4.3 pytest scripts/tests -q
 uvx --from actionlint-py==1.7.12.25 actionlint
+uvx --no-config codespell@2.4.3 --builtin en-GB_to_en-US \
+  --regex '[A-Z]?[a-z]+|[A-Z]+(?![a-z])' --check-hidden --skip .git \
+  --ignore-words-list cancelled -- README.md .github scripts docs CHANGELOG.md changelog \
+  tsconfig.json prettier.config.js eslint.config.js package.json ruff.toml
 ```
+
+They run at the root of the clone. The last is the job `spelling`, the codespell line of
+`spelling.yml` over the paths that `ci.yml` hands it.
 
 `ci` runs actionlint with the runner's shellcheck; locally, add it with
 `uvx --from actionlint-py==1.7.12.25 --with shellcheck-py sh -c actionlint`. The tests of the
