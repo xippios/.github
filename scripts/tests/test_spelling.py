@@ -2,12 +2,13 @@
 codespell with its en-GB_to_en-US dictionary over the paths its caller names, wherever C79 reaches:
 hidden directories, possessives and identifiers included. This repository's `ci` calls it over the
 README, `.github`, `scripts`, `docs`, the changelog with its fragments and five configuration
-files at the root (.github#221). The tests run the workflow's own step, with `uvx` replaced by the
-codespell of the test environment, which must be the version the workflow pins, over checkouts
-shaped by hand."""
+files at the root (.github#221), and the README's command for a clone checks the same
+(.github#248). The tests run the workflow's own step, with `uvx` replaced by the codespell of the
+test environment, which must be the version the workflow pins, over checkouts shaped by hand."""
 
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -246,6 +247,29 @@ def test_the_readme_names_each_path_of_the_job_of_ci() -> None:
     entry = entry.split("\n- **`.github/workflows/", 1)[0]
     for path in CI_PATHS:
         assert f"`{path}`" in entry, path
+
+
+def codespell_call(text: str) -> tuple[list[str], list[str]]:
+    """The one call of codespell in ``text`` as a shell reads its words: the command with its flags,
+    and after `--` what it checks."""
+    [call] = re.findall(r"^ *(uvx .*\bcodespell@.+)$", text.replace("\\\n", " "), re.M)
+    words = shlex.split(call)
+    end = words.index("--")
+    return words[:end], words[end + 1 :]
+
+
+def test_the_readmes_local_command_is_the_call_of_the_workflow_over_the_paths_of_ci() -> None:
+    """`ci.yml` hands no words of its own, so `spelling.yml` lets its default pass
+    (.github#248)."""
+    readme = (ROOT / "README.md").read_text()
+    section = readme.split("\n## Running the checks locally\n", 1)[1].split("\n## ", 1)[0]
+    [block] = re.findall(r"^```sh\n(.*?)^```$", section, re.M | re.S)
+    flags, paths = codespell_call(block)
+    called, _targets = codespell_call(SPELLING)
+    assert "ignore-words:" not in CI
+    [passed] = re.findall(r"^ +default: (.+)$", SPELLING, re.M)
+    assert flags == [passed if word == "$IGNORE_WORDS" else word for word in called]
+    assert paths == ci_paths().split()
 
 
 def test_the_required_ci_fails_when_the_spelling_check_did_not_pass() -> None:

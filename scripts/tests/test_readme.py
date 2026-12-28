@@ -19,8 +19,9 @@ The paragraph after the entries names an action only while a workflow uses it (s
 
 The entry of `conventions.yml` names the ends of a review without a verdict in two lists, the ends
 that fail the check and those that try no other key. The tests read each reason of such an end from
-`scripts/conventions.py`, and `ENDS` gives by hand the words of the two lists for it (step 7 of
-.github 0.7.1, .github#247).
+`scripts/conventions.py`, with the one that the step `Verdict` gives where the review wrote no
+result, and `ENDS` gives by hand the words of the two lists for it (step 7 of .github 0.7.1,
+.github#247).
 
 The section on the forms names both ways a form arrives: as the pull request of the workspace's
 adoption run, and as the pull request of a branch whose worktree `coordinate worktree add` made in
@@ -85,9 +86,12 @@ LISTS = (
     ("No verdict (", ") fails the check"),
     ("Any other end without a verdict (", ") tries no other key"),
 )
+# What opens the script's line of a review without a verdict, before its reason.
+NO_VERDICT = "conventions: no verdict ("
 # Each reason of a review without a verdict, a text up to its first value and another expression as
 # the script writes it, with what the first list and the second say of it. The second says nothing
-# of a refusal of every key and of a missing key, where no other key is left to try.
+# of a refusal of every key and of a missing key, where no other key is left to try, and nothing of
+# a review that wrote no result, which the step `Verdict` finds after the review.
 API_ERROR = (
     ["an API error"],
     ["a server error or a lost connection once its tries are spent", "any other 400"],
@@ -109,6 +113,7 @@ ENDS = {
     "one_line(str(exc))": ([UNREAD], [UNREAD]),
     "meta.json gives no verdict that stands": ([UNREAD], [UNREAD]),
     "internal error: ": ([INSIDE], [INSIDE]),
+    "the review wrote no result": (["a review that wrote no result"], []),
 }
 
 
@@ -179,6 +184,18 @@ def reasons() -> set[str]:
             of_name = assigned.get(value.id) if isinstance(value, ast.Name) else None
             found |= {named(each) for each in of_name or [value]}
     return found
+
+
+def fixed_reasons() -> set[str]:
+    """The reason of every line without a verdict that the script holds whole, as it holds the one
+    of a review that wrote no result: no outcome gives it. The reason ends at the semicolon."""
+    texts = [node.value for node in ast.walk(SCRIPT) if isinstance(node, ast.Constant)]
+    lines = [text for text in texts if isinstance(text, str) and text.startswith(NO_VERDICT)]
+    return {
+        re.split(r"[;)]", line.removeprefix(NO_VERDICT), maxsplit=1)[0]
+        for line in lines
+        if line != NO_VERDICT
+    }
 
 
 def listed_ends(number: int) -> list[str]:
@@ -365,7 +382,8 @@ def test_the_rest_of_an_entry_repeats_neither_the_permissions_nor_the_switch(nam
 
 def test_each_reason_of_the_script_has_its_words() -> None:
     """A reason that the script gains fails here until `ENDS` says the README's words for it."""
-    assert reasons() == set(ENDS)
+    assert fixed_reasons()
+    assert reasons() | fixed_reasons() == set(ENDS)
 
 
 @pytest.mark.parametrize("reason", ENDS)

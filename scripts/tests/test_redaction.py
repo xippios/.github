@@ -7,10 +7,11 @@ is three parts of letters, digits, hyphens and underscores between dots, about 5
 together
 (https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/).
 
-The lines are the script's own. The step `Verdict` of `conventions.yml` runs as the file holds it,
-and `prepare` runs on a checkout of its own, whose first call of `gh` fails. Shaped by hand are the
-tokens, which are made up and built from parts at run time, so no file holds the whole of one, the
-verdict file with its finding, and the error that `gh` gives."""
+The lines are the script's own. The steps `Gate` and `Verdict` of `conventions.yml` and the step
+`Gate` of `conventions-range.yml` run as the files hold them, and `prepare` runs on a checkout of
+its own, whose first call of `gh` fails. Shaped by hand are the tokens, which are made up and built
+from parts at run time, so no file holds the whole of one, the verdict file with its finding, the
+error that `gh` gives, and the mode, the ref and the milestone that a gate's line names."""
 
 import contextlib
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import conventions as fr
 import pytest
+import test_range_gate as gates
 from test_conventions import (
     FAKE_KEY,
     HEAD_CHANGES,
@@ -29,13 +31,14 @@ from test_conventions import (
     make_checkout,
     prepare,
 )
-from test_conventions_workflow import finding, result, run_step, verdict_env
+from test_conventions_workflow import finding, gate, result, run_step, verdict_env
 from test_minted_token import mapping
 
 __all__ = ["actions", "fake_gh"]
 
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text()
+REDACTION = README.split("\n    - **The redaction**", 1)[1].split("\n  - **", 1)[0]
 WORKFLOWS = ROOT / ".github" / "workflows"
 KEY, WORKFLOW, READ = "ANTHROPIC_API_KEY", "GH_TOKEN", "DOCUMENTS_READ_TOKEN"
 # What each of the three parts of the made-up JWT repeats, so a text that holds none of them holds
@@ -75,9 +78,12 @@ HANDED = sorted(handed("conventions.yml") | handed("conventions-range.yml"))
 each_variable = pytest.mark.parametrize("variable", HANDED)
 
 
-def verdict_texts(tmp_path: Path, text: str, **variables: str) -> dict[str, str]:
-    """The three texts that the step `Verdict` writes on a finding whose text is ``text``."""
-    env = verdict_env(tmp_path, result("not ready", [finding("", text, blocking=True)]))
+def verdict_texts(
+    tmp_path: Path, text: str, *, document: str = "", **variables: str
+) -> dict[str, str]:
+    """The three texts that the step `Verdict` writes on a finding of ``document`` whose text is
+    ``text``."""
+    env = verdict_env(tmp_path, result("not ready", [finding(document, text, blocking=True)]))
     done = run_step("Verdict", {**env, **variables})
     assert done.returncode == 1, done.stderr
     return {
@@ -152,6 +158,37 @@ def test_the_other_forms_are_replaced_as_before() -> None:
     assert fr.redact(text) == "[redacted].txt [redacted].txt"
 
 
+# --- the lines of the gates --------------------------------------------------------------
+
+
+def test_a_token_in_the_mode_is_replaced_whole_in_the_line_of_the_gate(tmp_path: Path) -> None:
+    """The line names a mode that the gate does not know as the caller wrote it, in the log and in
+    the job summary."""
+    code, out, outputs = gate(tmp_path, mode=STATELESS)
+    assert (code, outputs) == (1, {})
+    assert out.count("WORKFLOW_CONVENTIONS_MODE is `[redacted]`") == 2, out
+    assert not [unit for unit in UNITS if unit in out], out
+
+
+@pytest.mark.parametrize("token", [STATELESS, OPAQUE], ids=["by its form", "by its value"])
+@pytest.mark.parametrize("place", ["the ref", "the milestone"])
+def test_a_token_is_replaced_whole_in_the_line_of_the_gate_of_the_range(
+    tmp_path: Path, place: str, token: str
+) -> None:
+    """The step holds the workflow's token. Its line names a ref, or a milestone by its title."""
+    more = {WORKFLOW: OPAQUE}
+    if place == "the ref":
+        ran = gates.run_gate(tmp_path, ref=f"refs/heads/{token}", more=more)
+        said = "`refs/heads/[redacted]`"
+    else:
+        named = gates.pull(milestone={"number": 5, "title": f"next {token}"})
+        ran = gates.run_gate(tmp_path, pulls=[gates.ok([named])], more=more)
+        said = "`next [redacted]`"
+    assert ran.code == 0, ran.out
+    assert said in gates.one_sentence(ran)
+    assert not [part for part in (*UNITS, OPAQUE) if part in ran.out], ran.out
+
+
 # --- the values of the step's own keys and tokens ----------------------------------------
 
 
@@ -203,6 +240,32 @@ def test_a_value_that_holds_another_is_replaced_whole(monkeypatch: pytest.Monkey
 
 
 @each_variable
+@pytest.mark.parametrize("start", [*LEGACY, STATELESS, FAKE_KEY], ids=lambda start: start[:4])
+def test_a_value_whose_start_a_pattern_knows_is_replaced_whole(
+    variable: str, start: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The values go before the pattern, which would take the start and leave the rest."""
+    monkeypatch.setenv(variable, f"{start}/{OPAQUE}")
+    text = f"It commits {start}/{OPAQUE}, and says so."
+    assert fr.redact(text) == "It commits [redacted], and says so."
+
+
+def test_the_readme_names_each_mark_with_which_a_value_can_stay(tmp_path: Path) -> None:
+    """The step's token holds a value for each mark, letter and digit of ASCII, one for a letter
+    outside it and one for two spaces, and a finding names them all in its text and its document. A
+    value stays in part where the comment or its hidden last line writes it in another form: the
+    README gives the marks of ASCII as code spans, and no other value stays."""
+    marks = [*map(chr, range(33, 127)), "\u00e9", "  "]
+    values = {f"opaque{number}-{mark}-end": mark for number, mark in enumerate(marks, 100)}
+    said = " and ".join(values)
+    texts = verdict_texts(tmp_path, said, document=said, GH_TOKEN="\n".join(values))
+    written = "\n".join(texts.values())
+    stay = {mark for value, mark in values.items() if value[:9] in written}
+    spans = re.findall(r"`` (`) ``|(?<!`)`([^`\s])`(?!`)", REDACTION)
+    assert stay == {"\u00e9", "  ", *map("".join, spans)}
+
+
+@each_variable
 @pytest.mark.parametrize("value", ["", "  ", "\n \n", "a", "the", " review\n", "a\nthe\n"])
 def test_a_blank_and_a_short_value_replace_nothing(
     variable: str, value: str, monkeypatch: pytest.MonkeyPatch
@@ -242,8 +305,8 @@ def within(seconds: float) -> Iterator[None]:
 
 @pytest.mark.parametrize("name", LINES)
 def test_a_line_of_a_million_characters_takes_no_time_that_grows_faster_than_it(name: str) -> None:
-    """A time that grew with the square of the length would take hours. The time of the pattern
-    before grew no faster either, so this passed with it."""
+    """A time that grew with the square of the length would take minutes or more. The time of the
+    pattern before grew no faster either, so this passed with it."""
     with within(20):
         redacted = fr.redact(LINES[name])
     assert ("[redacted]" in redacted) == ("ghs_" in LINES[name])
