@@ -70,7 +70,7 @@ is typescript-eslint's, and npm refuses to install it beside another by the erro
 ```json
 {
   "devDependencies": {
-    "@xippios/config": "git+https://git@github.com/xippios/.github.git#v0.7.0"
+    "@xippios/config": "git+https://git@github.com/xippios/.github.git#v0.7.1"
   }
 }
 ```
