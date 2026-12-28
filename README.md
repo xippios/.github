@@ -187,9 +187,9 @@ export default defineConfig(shared, {
   job summary and a warning annotation. No verdict (an
   API error, a refusal, a `max_tokens` stop, a stop that the script does not know, a turn that the
   model ended twice without a call of `submit_verdict`, the turn cap of 160, a missing key, review
-  material that does not read, an error inside the script) fails the check
-  and posts no comment: the Review step fails without ending the job, and the Verdict step after
-  it reads the verdict file and decides the check. The job summary carries the script's line
+  material that does not read, an error inside the script, a review that wrote no result) fails the
+  check and posts no comment: the Review step fails without ending the job, and the Verdict step
+  after it reads the verdict file and decides the check. The job summary carries the script's line
   with the cause (an API error's class and its request's id, a refusal's category), the
   turns, the tool calls, the token usage and the key the review ended on (the keys below). An
   API error is named by the SDK's error class and the request's id where the error carries one,
@@ -455,9 +455,12 @@ export default defineConfig(shared, {
       `ANTHROPIC_API_KEY` and every token that its step holds in `GH_TOKEN` and
       `DOCUMENTS_READ_TOKEN` by its value, whatever its form, and with them anything of the form of
       an Anthropic key or a GitHub token, an installation token's stateless form `ghs_<app>_<JWT>`
-      among them. It does so in its lines on a review, in the job log and the job summary alike, in
-      the findings of its verdict file and in the PR comment, and it leaves a value of fewer than 8
-      characters, which is no key and no token.
+      among them. It does so in its lines on a review and in the gates' lines that name a text of
+      the caller's, in the job log and the job summary alike, in the findings of its verdict file
+      and in the PR comment. It leaves a value of fewer than 8 characters, which is no key and no
+      token. A value can also stay where it holds white space, a character outside ASCII, `"`,
+      `` ` ``, `\`, `<` or `>`, since the script writes these in another form before it looks for
+      the value; no form of a key or a token that it knows holds one.
   - **The run before** (https://github.com/xippios/.github/issues/95): `prepare` reads the
     check's last comment on the pull request before the Verdict step rewrites it: the
     workflow token's, which `gh` names `github-actions`, opening with the check's marker. Its

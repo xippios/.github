@@ -156,10 +156,13 @@ inside a regular expression too, as an ``is_error`` result.
 
 The job log is public: the script prints paths, counts, the verdict and redacted error
 text, never a file's content, a tool result, the prompt, an upstream's message or the cost
-estimate, which goes to ``--out`` alone. Its lines on a review, the findings it writes and the
-comment it posts pass ``redact`` (.github#257): every key of ``ANTHROPIC_API_KEY`` and every token
-that the step holds in ``GH_TOKEN`` and ``DOCUMENTS_READ_TOKEN`` is replaced by its value, whatever
-its form, and so is anything that looks like an Anthropic key or a GitHub token.
+estimate, which goes to ``--out`` alone. Its lines on a review, the gates' lines that name a text
+of the caller's, the findings it writes and the comment it posts pass ``redact`` (.github#257):
+every key of ``ANTHROPIC_API_KEY`` and every token that the step holds in ``GH_TOKEN`` and
+``DOCUMENTS_READ_TOKEN`` is replaced by its value, whatever its form, and so is anything that looks
+like an Anthropic key or a GitHub token. A value of fewer than 8 characters stays, and one that
+holds white space, a character outside ASCII, a quotation mark, a backtick, a backslash or an angle
+bracket can stay, since these are written in another form before the value is looked for.
 
 Exit status: 0 ``ready``, 1 ``not ready``, 2 no verdict (the review could not run, or ended
 without one: no key, an API error, a refusal, a ``max_tokens`` stop, a stop the script does
@@ -5628,7 +5631,7 @@ def gate(summary: str | None) -> int:
     raw = os.environ.get("MODE", "")
     mode = (raw or "release").lower()
     if mode not in MODES:
-        _say(
+        _notice(
             f"conventions: WORKFLOW_CONVENTIONS_MODE is `{raw}`; it is `release` or `all` (C57)",
             summary,
         )
@@ -6195,7 +6198,7 @@ def range_gate(summary: str | None) -> int:
             line = (
                 f"{line.removesuffix('.')}; no newer run of another commit cancels it, since {exc}."
             )
-    _say(line, summary)
+    _notice(line, summary)
     _output("pr", pr)
     _output("alone", "true" if alone else "false")
     _output("run", "true" if run else "false")
